@@ -887,6 +887,10 @@
               <span>Filters</span>
               <span id="products-filter-active-count" class="hidden min-w-[18px] h-[18px] px-1 rounded-full bg-indigo-600 text-white text-[10px] font-black items-center justify-center">0</span>
             </button>
+            <button type="button" id="products-bulk-import-btn" data-admin-perm="products:create" onclick="AdminBulkImport.openModal()" class="px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-xs font-bold text-indigo-700 transition flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap">
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+              <span>Bulk Import</span>
+            </button>
             <button type="button" onclick="AdminProducts.openModal()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white transition shadow-md cursor-pointer shrink-0 whitespace-nowrap">
               + Add Product
             </button>
@@ -3691,6 +3695,187 @@
     </div>
   </div>
 
+  <!-- Modal: Bulk Product Import (CSV / Excel) -->
+  <div id="bulk-import-modal" class="fixed inset-0 z-[130] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 hidden">
+    <div class="admin-card w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden bg-white shadow-2xl border border-slate-200">
+      <!-- Header -->
+      <div class="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/70">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h3 class="text-sm sm:text-base font-black text-slate-900">Bulk Import Products (CSV / Excel)</h3>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">Max 500 rows / file</span>
+          </div>
+          <p class="text-[11px] sm:text-xs text-slate-500 mt-0.5">Upload .xlsx, .xls, or .csv in queued batches of 25 products. Leave Image URLs empty and add images later.</p>
+        </div>
+        <button type="button" onclick="AdminBulkImport.closeModal()" class="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition cursor-pointer flex-shrink-0" aria-label="Close">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <!-- Body -->
+      <div class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+        <div id="bulk-import-banner" class="hidden"></div>
+
+        <!-- Step 1: Upload & Template -->
+        <div id="bulk-step-upload" class="space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+            <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/80 space-y-3">
+              <div>
+                <p class="text-xs font-black text-slate-900 uppercase tracking-wider">1. Download Example Format</p>
+                <p class="text-xs text-slate-500 mt-1">Includes sample rows, a Field Guide sheet, and an empty Image URLs column.</p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" onclick="AdminBulkImport.downloadTemplate('xlsx')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1.5">
+                  <span>Download Excel (.xlsx)</span>
+                </button>
+                <button type="button" onclick="AdminBulkImport.downloadTemplate('csv')" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold transition cursor-pointer flex items-center gap-1.5">
+                  <span>Download CSV (.csv)</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/80 space-y-2">
+              <p class="text-xs font-black text-slate-900 uppercase tracking-wider">Mandatory vs Optional Fields</p>
+              <div class="text-[11px] text-slate-600 space-y-1.5 leading-relaxed">
+                <p><span class="font-bold text-rose-700">Mandatory (*):</span> Product Name (EN), Category, Price (QAR) &gt; 0, Stock Quantity &ge; 0</p>
+                <p><span class="font-bold text-slate-800">Optional:</span> SKU (updates existing product if matched), Name (AR), Subcategory, Brand, Old Price, Colour, Status, Descriptions, Specifications, Box, Warranty, Compatibility, Featured, Liked, Offer Title/Badge, SEO Title, Meta Description, URL Slug, Image URLs</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Drop Zone -->
+          <div id="bulk-drop-zone" onclick="AdminBulkImport.onDropZoneClick()" ondragover="AdminBulkImport.onDragOver(event)" ondragleave="AdminBulkImport.onDragLeave()" ondrop="AdminBulkImport.onDrop(event)" class="border-2 border-dashed border-slate-300 hover:border-primary rounded-2xl p-6 sm:p-10 text-center bg-slate-50/50 hover:bg-indigo-50/30 transition cursor-pointer space-y-2">
+            <input type="file" id="bulk-import-file-input" accept=".xlsx,.xls,.csv" onchange="AdminBulkImport.onFileSelected(event)" class="hidden" />
+            <div class="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto border border-indigo-200">
+              <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+            </div>
+            <p class="text-sm font-bold text-slate-900">Click to select or drag &amp; drop Excel / CSV file</p>
+            <p class="text-xs text-slate-500">Supports .xlsx, .xls, .csv &bull; Maximum 500 products per upload</p>
+          </div>
+        </div>
+
+        <!-- Step 2: Validation & Preview -->
+        <div id="bulk-step-preview" class="hidden space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-slate-900 truncate" id="bulk-preview-filename">file.xlsx</p>
+              <div class="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
+                <span class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">Total: <span id="bulk-count-total">0</span></span>
+                <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">Valid: <span id="bulk-count-valid">0</span></span>
+                <span class="px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold">Errors: <span id="bulk-count-errors">0</span></span>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="bulk-remove-invalid-btn" onclick="AdminBulkImport.removeAllInvalidRows()" class="hidden px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition cursor-pointer">
+                Delete All Invalid Rows
+              </button>
+              <button type="button" onclick="AdminBulkImport.resetState()" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer">
+                Upload Different File
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 border-b border-slate-200 pb-2">
+            <button type="button" id="bulk-tab-all" onclick="AdminBulkImport.setFilter('all')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-primary text-white cursor-pointer">All Rows</button>
+            <button type="button" id="bulk-tab-errors" onclick="AdminBulkImport.setFilter('errors')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Errors Only</button>
+            <button type="button" id="bulk-tab-valid" onclick="AdminBulkImport.setFilter('valid')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Valid Only</button>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 rounded-xl max-h-[45vh]">
+            <table class="w-full text-left">
+              <thead class="sticky top-0 bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th class="py-2.5 px-3">Row</th>
+                  <th class="py-2.5 px-3">SKU</th>
+                  <th class="py-2.5 px-3">Product Name (EN)</th>
+                  <th class="py-2.5 px-3">Category</th>
+                  <th class="py-2.5 px-3">Price</th>
+                  <th class="py-2.5 px-3">Stock</th>
+                  <th class="py-2.5 px-3">Validation</th>
+                  <th class="py-2.5 px-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="bulk-preview-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Step 3: Queued Upload Progress -->
+        <div id="bulk-step-progress" class="hidden py-10 px-4 text-center space-y-4">
+          <div class="w-12 h-12 rounded-full border-4 border-indigo-100 border-t-indigo-600 animate-spin mx-auto"></div>
+          <div class="space-y-1">
+            <h4 class="text-sm sm:text-base font-black text-slate-900" id="bulk-progress-status">Starting queued import...</h4>
+            <p class="text-xs text-slate-500 font-mono" id="bulk-progress-counts">Processed 0 / 0</p>
+          </div>
+          <div class="max-w-md mx-auto">
+            <div class="w-full h-3 rounded-full bg-slate-100 overflow-hidden border border-slate-200">
+              <div id="bulk-progress-bar" class="h-full bg-indigo-600 transition-all duration-200" style="width: 0%"></div>
+            </div>
+            <p class="text-xs font-mono font-bold text-indigo-700 mt-1.5" id="bulk-progress-pct">0%</p>
+          </div>
+        </div>
+
+        <!-- Step 4: Final Import Status Report -->
+        <div id="bulk-step-results" class="hidden space-y-4">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 text-center">
+              <p class="text-[10px] font-bold uppercase text-slate-500">Total Queued</p>
+              <p class="text-lg font-black font-mono text-slate-900" id="bulk-res-total">0</p>
+            </div>
+            <div class="p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-center">
+              <p class="text-[10px] font-bold uppercase text-emerald-700">Created</p>
+              <p class="text-lg font-black font-mono text-emerald-700" id="bulk-res-created">0</p>
+            </div>
+            <div class="p-3 rounded-xl border border-blue-200 bg-blue-50 text-center">
+              <p class="text-[10px] font-bold uppercase text-blue-700">Updated</p>
+              <p class="text-lg font-black font-mono text-blue-700" id="bulk-res-updated">0</p>
+            </div>
+            <div class="p-3 rounded-xl border border-rose-200 bg-rose-50 text-center">
+              <p class="text-[10px] font-bold uppercase text-rose-700">Failed</p>
+              <p class="text-lg font-black font-mono text-rose-700" id="bulk-res-failed">0</p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="bulk-res-tab-all" onclick="AdminBulkImport.setResultFilter('all')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-primary text-white cursor-pointer">All</button>
+              <button type="button" id="bulk-res-tab-failed" onclick="AdminBulkImport.setResultFilter('failed')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Failed Only</button>
+              <button type="button" id="bulk-res-tab-success" onclick="AdminBulkImport.setResultFilter('success')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Succeeded</button>
+            </div>
+            <button type="button" id="bulk-download-failed-btn" onclick="AdminBulkImport.downloadFailedRows()" class="hidden px-3 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition cursor-pointer">
+              Download Failed Rows (.csv)
+            </button>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 rounded-xl max-h-[42vh]">
+            <table class="w-full text-left">
+              <thead class="sticky top-0 bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th class="py-2.5 px-3">Row</th>
+                  <th class="py-2.5 px-3">SKU</th>
+                  <th class="py-2.5 px-3">Product Name</th>
+                  <th class="py-2.5 px-3">Status</th>
+                  <th class="py-2.5 px-3">Details / Error</th>
+                </tr>
+              </thead>
+              <tbody id="bulk-results-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="px-4 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-end gap-2 flex-shrink-0">
+        <button type="button" onclick="AdminBulkImport.closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition cursor-pointer">
+          Close
+        </button>
+        <button type="button" id="bulk-start-import-btn" onclick="AdminBulkImport.startImport()" disabled class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition shadow-sm opacity-50 cursor-not-allowed">
+          <span id="bulk-start-import-label">Import Valid Products</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <div id="image-lightbox-modal" onclick="window.closeImageLightbox(event)" class="fixed inset-0 z-[200] bg-black/90 backdrop-blur-xl flex flex-col items-center justify-center p-3 sm:p-6 hidden opacity-0 transition-opacity duration-200">
     <div class="w-full max-w-4xl flex items-center justify-between py-2.5 px-4 mb-3 text-white bg-slate-900/90 border border-slate-700/80 rounded-2xl shadow-2xl backdrop-blur-md" onclick="event.stopPropagation()">
       <div class="flex items-center gap-3 min-w-0">
@@ -3723,8 +3908,9 @@
   <!-- Toast Notification Container -->
   <div id="admin-toast-container" class="fixed bottom-6 right-6 z-[120] flex flex-col gap-2 pointer-events-none"></div>
 
-  <!-- PDF Generation Engine -->
+  <!-- PDF & Excel Generation Engines -->
   <script src="/assets/js/html2pdf.bundle.min.js"></script>
+  <script defer src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 
   <!-- Smart Caching Engine -->
   <script src="/admin/shared/admin-cache.js?v=20261116_03"></script>
@@ -3736,6 +3922,7 @@
   <script src="/admin/users/admin-users.js?v=20261128_04"></script>
   <script src="/admin/dashboard/admin-dashboard.js?v=20261128_05"></script>
   <script src="/admin/products/admin-products.js?v=20261128_05"></script>
+  <script src="/admin/products/admin-bulk-import.js?v=20261201_01"></script>
   <script src="/admin/content/admin-categories.js?v=20261128_04"></script>
   <script src="/admin/orders/admin-orders.js?v=20261128_05"></script>
   <script src="/admin/orders/admin-returns.js?v=20261128_04"></script>

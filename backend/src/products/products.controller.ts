@@ -106,9 +106,9 @@ export class ProductsController {
   @UseGuards(JwtAuthGuard, RbacGuard)
   @RequirePermission('products', 'create')
   @Post('bulk')
-  async bulkUpsert(@Body() body: any) {
+  async bulkUpsert(@Body() body: any, @Request() req: any) {
     const items = Array.isArray(body) ? body : (body.products || []);
-    return this.productsService.bulkUpsert(items);
+    return this.productsService.bulkUpsert(items, req.user);
   }
 
   @UseGuards(JwtAuthGuard, RbacGuard)

@@ -1755,51 +1755,111 @@ export class ProductsService implements OnModuleInit {
     return updatedProduct;
   }
 
-  async bulkUpsert(items: any[]) {
+  async bulkUpsert(items: any[], adminUser?: any) {
     if (!Array.isArray(items) || items.length === 0) {
       throw new BadRequestException('Items array is required for bulk upsert');
     }
+    if (items.length > 100) {
+      throw new BadRequestException('Batch size exceeds limit of 100 products per request. Please split into smaller batches.');
+    }
 
     const errors: Array<{ row: number; sku?: string; name?: string; error: string }> = [];
+    const results: Array<{ row: number; id?: string; sku?: string; name?: string; action: 'created' | 'updated' | 'failed'; error?: string }> = [];
     let created = 0;
     let updated = 0;
 
-    // Fetch existing products to match by SKU or slug
-    const snap = await this.firestore.collection('products').get();
+    // Reuse hydrated in-memory products if available so chunked bulk batches don't re-read 2,100+ docs from Firestore repeatedly
+    const hasMemCache = Array.isArray(this.cachedProducts) && this.cachedProducts.length > 0;
+    const [snap, catSnap, subSnap] = await Promise.all([
+      hasMemCache ? Promise.resolve(null) : this.firestore.collection('products').get(),
+      this.firestore.collection('categories').get(),
+      this.firestore.collection('subcategories').get(),
+    ]);
+
     const existingBySku = new Map<string, { id: string; data: any }>();
     const existingBySlug = new Map<string, { id: string; data: any }>();
 
-    snap.docs.forEach(doc => {
+    if (hasMemCache && this.cachedProducts) {
+      this.cachedProducts.forEach((d: any) => {
+        if (d.sku && typeof d.sku === 'string' && d.sku.trim()) {
+          existingBySku.set(d.sku.trim().toLowerCase(), { id: d.id, data: d });
+        }
+        if (d.slug && typeof d.slug === 'string' && d.slug.trim()) {
+          existingBySlug.set(d.slug.trim().toLowerCase(), { id: d.id, data: d });
+        }
+      });
+    } else if (snap) {
+      snap.docs.forEach(doc => {
+        const d = doc.data() as any;
+        if (d.sku && typeof d.sku === 'string' && d.sku.trim()) {
+          existingBySku.set(d.sku.trim().toLowerCase(), { id: doc.id, data: d });
+        }
+        if (d.slug && typeof d.slug === 'string' && d.slug.trim()) {
+          existingBySlug.set(d.slug.trim().toLowerCase(), { id: doc.id, data: d });
+        }
+      });
+    }
+
+    const catByKey = new Map<string, any>();
+    catSnap.docs.forEach(doc => {
       const d = doc.data() as any;
-      if (d.sku && typeof d.sku === 'string' && d.sku.trim()) {
-        existingBySku.set(d.sku.trim().toLowerCase(), { id: doc.id, data: d });
-      }
-      if (d.slug && typeof d.slug === 'string' && d.slug.trim()) {
-        existingBySlug.set(d.slug.trim().toLowerCase(), { id: doc.id, data: d });
-      }
+      const item = { id: doc.id, ...d };
+      if (doc.id) catByKey.set(doc.id.toLowerCase(), item);
+      if (d.slug) catByKey.set(String(d.slug).trim().toLowerCase(), item);
+      if (d.name) catByKey.set(String(d.name).trim().toLowerCase(), item);
     });
 
+    const subByKey = new Map<string, any>();
+    subSnap.docs.forEach(doc => {
+      const d = doc.data() as any;
+      const item = { id: doc.id, ...d };
+      if (doc.id) subByKey.set(doc.id.toLowerCase(), item);
+      if (d.slug) subByKey.set(String(d.slug).trim().toLowerCase(), item);
+      if (d.name) subByKey.set(String(d.name).trim().toLowerCase(), item);
+    });
+
+    const requiresCreateApproval = this.adminService ? await this.adminService.isApprovalRequired('products', 'create') : false;
+    const isSuperUser = Boolean(adminUser?.is_superuser || adminUser?.username === 'admin');
     const now = new Date().toISOString();
 
-    for (let i = 0; i < items.length; i++) {
-      const row = items[i];
-      const rowNum = i + 1;
+    const toSlug = (v: string) =>
+      String(v || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const parseBool = (v: any) => {
+      if (typeof v === 'boolean') return v;
+      const s = String(v ?? '').trim().toLowerCase();
+      return s === 'true' || s === 'yes' || s === '1' || s === 'y';
+    };
 
-      // Extract and normalize fields supporting both internal names and Excel column headers
+    const pendingWrites: Array<{
+      mode: 'create' | 'update';
+      rowNum: number;
+      sku: string;
+      name: string;
+      docId?: string;
+      payload: any;
+    }> = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const row = items[i] || {};
+      const rowNum = Number(row.__row || row.rowNumber) || (i + 1);
+
       const sku = (row.SKU || row.sku || '').toString().trim();
       const name = (row['Product Name (EN)'] || row['Product Name'] || row.name || row.name_en || '').toString().trim();
       const name_ar = (row['Product Name (AR)'] || row.name_ar || '').toString().trim();
-      const category = (row.Category || row.category || '').toString().trim();
-      const subcategory = (row.Subcategory || row.subcategory || '').toString().trim();
+      const categoryRaw = (row.Category || row.category || '').toString().trim();
+      const subcategoryRaw = (row.Subcategory || row.subcategory || '').toString().trim();
       const brand = (row.Brand || row.brand || '').toString().trim();
 
-      const rawPrice = row.Price !== undefined ? row.Price : row.price;
-      const rawOldPrice = row['Old Price (optional)'] !== undefined ? row['Old Price (optional)'] : (row.old_price ?? row.original_price);
+      const rawPrice = row['Price (QAR)'] !== undefined ? row['Price (QAR)'] : (row.Price !== undefined ? row.Price : row.price);
+      const rawOldPrice = row['Old Price (QAR)'] !== undefined
+        ? row['Old Price (QAR)']
+        : (row['Old Price (optional)'] !== undefined ? row['Old Price (optional)'] : (row.old_price ?? row.original_price));
       const rawStock = row['Stock Quantity'] !== undefined ? row['Stock Quantity'] : (row.stock ?? row.stock_count);
 
-      const price = parseFloat(rawPrice);
-      const oldPrice = rawOldPrice !== undefined && rawOldPrice !== '' ? parseFloat(rawOldPrice) : null;
-      const stock = rawStock !== undefined && rawStock !== '' ? parseInt(rawStock, 10) : 10;
+      const price = rawPrice !== undefined && rawPrice !== null && String(rawPrice).trim() !== '' ? Number(rawPrice) : NaN;
+      const oldPrice = rawOldPrice !== undefined && rawOldPrice !== null && String(rawOldPrice).trim() !== '' ? Number(rawOldPrice) : null;
+      const hasRawStock = rawStock !== undefined && rawStock !== null && String(rawStock).trim() !== '';
+      const stock = hasRawStock ? parseInt(String(rawStock), 10) : NaN;
 
       const shortDesc = (row['Short Description (EN)'] || row['Short Description (EN/AR)'] || row.short_description || '').toString().trim();
       const shortDescAr = (row['Short Description (AR)'] || row.short_description_ar || '').toString().trim();
@@ -1814,25 +1874,25 @@ export class ProductsService implements OnModuleInit {
         if (rawSpecs.trim().startsWith('[') || rawSpecs.trim().startsWith('{')) {
           try {
             const parsed = JSON.parse(rawSpecs);
-            specifications = Array.isArray(parsed) ? parsed : Object.entries(parsed).map(([k, v]) => ({ label: k, value: String(v) }));
-          } catch (e) {
+            specifications = Array.isArray(parsed) ? parsed : Object.entries(parsed).map(([k, v]) => ({ key: k, value: String(v) }));
+          } catch {
             specifications = rawSpecs.split('|').map(s => {
               const [k, ...v] = s.split(':');
-              return { label: (k || '').trim(), value: v.join(':').trim() };
-            }).filter(s => s.label);
+              return { key: (k || '').trim(), value: v.join(':').trim() };
+            }).filter(s => s.key);
           }
         } else {
           specifications = rawSpecs.split('|').map(s => {
             const [k, ...v] = s.split(':');
-            return { label: (k || '').trim(), value: v.join(':').trim() };
-          }).filter(s => s.label);
+            return { key: (k || '').trim(), value: v.join(':').trim() };
+          }).filter(s => s.key);
         }
       }
 
       const colour = (row.Colour || row.Color || row.colour || row.color || '').toString().trim();
       const compatibility = (row.Compatibility || row.compatibility || '').toString().trim();
       const warranty = (row.Warranty || row.warranty || '').toString().trim();
-      const whatsInBox = (row["What's in the Box"] || row["Whats in Box"] || row.whats_in_box || row.whatsInBox || '').toString().trim();
+      const whatsInBox = (row["What's in the Box (EN)"] || row["What's in the Box"] || row["Whats in Box"] || row.whats_in_box || row.whatsInBox || '').toString().trim();
       const whatsInBoxAr = (row["What's in the Box (AR)"] || row["Whats in Box (AR)"] || row.whats_in_box_ar || row.whatsInBoxAr || '').toString().trim();
 
       let variantsList: any[] = [];
@@ -1843,50 +1903,72 @@ export class ProductsService implements OnModuleInit {
         try {
           const parsed = JSON.parse(rawVariants);
           if (Array.isArray(parsed)) variantsList = parsed;
-        } catch (e) {}
+        } catch {}
       }
 
-      const rawImages = row['Image file names or URLs'] || row.images || row.image || '';
+      const rawImages = row['Image URLs'] || row['Image file names or URLs'] || row.images || row.image || '';
       let imagesList: string[] = [];
       if (Array.isArray(rawImages)) {
-        imagesList = rawImages.filter(Boolean);
+        imagesList = rawImages.map(String).map(s => s.trim()).filter(Boolean);
       } else if (typeof rawImages === 'string' && rawImages.trim()) {
         imagesList = rawImages.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
       }
 
       const seoTitle = (row['SEO Title'] || row.seo_title || '').toString().trim();
       const metaDesc = (row['Meta Description'] || row.meta_description || '').toString().trim();
-      let slug = (row['URL slug'] || row.slug || '').toString().trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-      const rawStatus = (row['Status (Active/Hidden)'] || row.status || 'Active').toString().trim().toLowerCase();
-      const status = rawStatus === 'hidden' ? 'hidden' : 'active';
+      let slug = toSlug(row['URL Slug'] || row['URL slug'] || row.slug || '');
+      const rawStatus = (row['Status (Active/Hidden)'] || row.Status || row.status || 'active').toString().trim().toLowerCase();
+      const status = rawStatus === 'hidden' ? 'hidden' : (requiresCreateApproval && !isSuperUser ? 'pending_approval' : 'active');
+      const isFeatured = row['Featured (Yes/No)'] !== undefined ? parseBool(row['Featured (Yes/No)']) : parseBool(row.is_featured);
+      const isLiked = row['Liked (Yes/No)'] !== undefined ? parseBool(row['Liked (Yes/No)']) : parseBool(row.is_favorite ?? row.is_liked);
+      const offerTitle = (row['Offer Title'] || row.offer_title || '').toString().trim();
+      const offerBadge = (row['Offer Badge'] || row.offer_badge || '').toString().trim();
 
-      // Validation
-      if (!name && !sku) {
-        errors.push({ row: rowNum, sku, name, error: 'Product Name or SKU is required' });
-        continue;
-      }
-      if (isNaN(price) || price < 0) {
-        errors.push({ row: rowNum, sku, name, error: `Invalid price "${rawPrice}"` });
-        continue;
-      }
+      const catObj = categoryRaw ? catByKey.get(categoryRaw.toLowerCase()) || catByKey.get(toSlug(categoryRaw)) : null;
+      const subObj = subcategoryRaw ? subByKey.get(subcategoryRaw.toLowerCase()) || subByKey.get(toSlug(subcategoryRaw)) : null;
+      const category = catObj?.name || categoryRaw;
+      const subcategory = subObj?.name || subcategoryRaw;
 
       // Check if existing product by SKU (primary) or Slug
       const existing = (sku && existingBySku.get(sku.toLowerCase())) || (slug && existingBySlug.get(slug.toLowerCase()));
 
       if (existing) {
-        // UPDATE existing product by SKU - avoids duplicates
-        const updatePayload: any = {
-          updated_at: now,
-          price,
-          in_stock: !isNaN(stock) ? stock > 0 : true,
-        };
-        if (!isNaN(stock)) updatePayload.stock_count = stock;
+        if (!isNaN(price) && price < 0) {
+          const msg = `Invalid price "${rawPrice}"`;
+          errors.push({ row: rowNum, sku, name, error: msg });
+          results.push({ row: rowNum, sku, name, action: 'failed', error: msg });
+          continue;
+        }
+        if (hasRawStock && (isNaN(stock) || stock < 0)) {
+          const msg = `Invalid stock quantity "${rawStock}"`;
+          errors.push({ row: rowNum, sku, name, error: msg });
+          results.push({ row: rowNum, sku, name, action: 'failed', error: msg });
+          continue;
+        }
+
+        const updatePayload: any = { updated_at: now };
+        if (!isNaN(price)) updatePayload.price = price;
+        if (!isNaN(stock)) {
+          updatePayload.stock_count = stock;
+          updatePayload.in_stock = stock > 0;
+        }
         if (oldPrice !== null && !isNaN(oldPrice)) updatePayload.original_price = oldPrice;
         if (name) updatePayload.name = name;
         if (name_ar) updatePayload.name_ar = name_ar;
-        if (category) updatePayload.category = category;
-        if (subcategory) updatePayload.subcategory = subcategory;
-        if (brand) updatePayload.brand = brand;
+        if (category) {
+          updatePayload.category = category;
+          updatePayload.category_slug = catObj?.slug || toSlug(category);
+          if (catObj?.id) updatePayload.category_id = catObj.id;
+        }
+        if (subcategory) {
+          updatePayload.subcategory = subcategory;
+          updatePayload.subcategory_slug = subObj?.slug || toSlug(subcategory);
+          if (subObj?.id) updatePayload.subcategory_id = subObj.id;
+        }
+        if (brand) {
+          updatePayload.brand = brand;
+          updatePayload.brand_slug = toSlug(brand);
+        }
         if (shortDesc) updatePayload.short_description = shortDesc;
         if (shortDescAr) updatePayload.short_description_ar = shortDescAr;
         if (fullDesc) updatePayload.description = fullDesc;
@@ -1905,29 +1987,38 @@ export class ProductsService implements OnModuleInit {
         if (seoTitle) updatePayload.seo_title = seoTitle;
         if (metaDesc) updatePayload.meta_description = metaDesc;
         if (slug) updatePayload.slug = slug;
-        updatePayload.status = status;
-        if (oldPrice && oldPrice > price) {
+        if (rawStatus) updatePayload.status = rawStatus === 'hidden' ? 'hidden' : 'active';
+        if (row['Featured (Yes/No)'] !== undefined || row.is_featured !== undefined) updatePayload.is_featured = isFeatured;
+        if (row['Liked (Yes/No)'] !== undefined || row.is_favorite !== undefined || row.is_liked !== undefined) {
+          updatePayload.is_favorite = isLiked;
+          updatePayload.is_liked = isLiked;
+        }
+        const effectivePrice = !isNaN(price) ? price : Number(existing.data?.price || 0);
+        if (oldPrice && oldPrice > effectivePrice) {
           updatePayload.is_on_sale = true;
           updatePayload.is_offer = true;
+          updatePayload.discount_percent = Math.round(((oldPrice - effectivePrice) / oldPrice) * 100);
         }
+        if (offerTitle) updatePayload.offer_title = offerTitle;
+        if (offerBadge) updatePayload.offer_badge = offerBadge;
 
-        try {
-          await this.firestore.doc('products', existing.id).update(updatePayload);
-          updated++;
-        } catch (err: any) {
-          errors.push({ row: rowNum, sku, name, error: `Update failed: ${err.message}` });
-        }
+        pendingWrites.push({ mode: 'update', rowNum, sku, name: name || existing.data?.name || '', docId: existing.id, payload: updatePayload });
       } else {
-        // CREATE new product
-        if (!name) {
-          errors.push({ row: rowNum, sku, name, error: 'Product Name (EN) is required for new products' });
+        // Mandatory validation for NEW products
+        const missingFields: string[] = [];
+        if (!name) missingFields.push('Product Name (EN)');
+        if (!category) missingFields.push('Category');
+        if (isNaN(price) || price <= 0) missingFields.push('Price (QAR) > 0');
+        if (!hasRawStock || isNaN(stock) || stock < 0) missingFields.push('Stock Quantity >= 0');
+
+        if (missingFields.length > 0) {
+          const msg = `Missing/invalid mandatory field(s): ${missingFields.join(', ')}`;
+          errors.push({ row: rowNum, sku, name, error: msg });
+          results.push({ row: rowNum, sku, name, action: 'failed', error: msg });
           continue;
         }
 
-        if (!slug) {
-          slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-        }
-        // Ensure slug uniqueness
+        if (!slug) slug = toSlug(name) || toSlug(sku) || `product-${Date.now()}-${i}`;
         let uniqueSlug = slug;
         let counter = 1;
         while (existingBySlug.has(uniqueSlug.toLowerCase())) {
@@ -1935,21 +2026,24 @@ export class ProductsService implements OnModuleInit {
         }
         slug = uniqueSlug;
 
+        const hasDiscount = Boolean(oldPrice && oldPrice > price);
         const newProduct: any = {
           name,
           name_ar,
           slug,
           sku: sku || undefined,
           category,
-          category_slug: category ? category.toLowerCase().replace(/[^a-z0-9]+/g, '-') : '',
+          category_id: catObj?.id || undefined,
+          category_slug: catObj?.slug || toSlug(category),
           subcategory,
-          subcategory_slug: subcategory ? subcategory.toLowerCase().replace(/[^a-z0-9]+/g, '-') : '',
+          subcategory_id: subObj?.id || undefined,
+          subcategory_slug: subcategory ? (subObj?.slug || toSlug(subcategory)) : '',
           brand,
-          brand_slug: brand ? brand.toLowerCase().replace(/[^a-z0-9]+/g, '-') : '',
+          brand_slug: brand ? toSlug(brand) : '',
           price,
           original_price: oldPrice,
-          stock_count: !isNaN(stock) ? stock : 10,
-          in_stock: !isNaN(stock) ? stock > 0 : true,
+          stock_count: stock,
+          in_stock: stock > 0,
           short_description: shortDesc,
           short_description_ar: shortDescAr,
           description: fullDesc,
@@ -1966,28 +2060,79 @@ export class ProductsService implements OnModuleInit {
           seo_title: seoTitle || name,
           meta_description: metaDesc || shortDesc,
           status,
-          is_on_sale: Boolean(oldPrice && oldPrice > price),
-          is_offer: Boolean(oldPrice && oldPrice > price),
+          is_featured: isFeatured,
+          is_favorite: isLiked,
+          is_liked: isLiked,
+          is_on_sale: hasDiscount,
+          is_offer: hasDiscount,
+          discount_percent: hasDiscount && oldPrice ? Math.round(((oldPrice - price) / oldPrice) * 100) : null,
+          offer_title: offerTitle || '',
+          offer_badge: offerBadge || '',
           rating: 5.0,
           review_count: 0,
           created_at: now,
           updated_at: now,
         };
 
-        try {
-          const docRef = await this.firestore.collection('products').add(newProduct);
-          existingBySlug.set(slug.toLowerCase(), { id: docRef.id, data: newProduct });
-          if (sku) {
-            existingBySku.set(sku.toLowerCase(), { id: docRef.id, data: newProduct });
-          }
-          created++;
-        } catch (err: any) {
-          errors.push({ row: rowNum, sku, name, error: `Create failed: ${err.message}` });
-        }
+        existingBySlug.set(slug.toLowerCase(), { id: `pending-${i}`, data: newProduct });
+        if (sku) existingBySku.set(sku.toLowerCase(), { id: `pending-${i}`, data: newProduct });
+        pendingWrites.push({ mode: 'create', rowNum, sku, name, payload: newProduct });
       }
     }
 
-    this.invalidateCache();
+    // Execute writes in bounded parallel chunks (10 concurrent writes) so each row gets accurate DB error reporting without blocking
+    const savedCacheEntries: any[] = [];
+    const CONCURRENCY = 10;
+    for (let c = 0; c < pendingWrites.length; c += CONCURRENCY) {
+      const slice = pendingWrites.slice(c, c + CONCURRENCY);
+      await Promise.all(
+        slice.map(async (w) => {
+          try {
+            if (w.mode === 'update' && w.docId) {
+              await this.firestore.doc('products', w.docId).update(w.payload);
+              updated++;
+              savedCacheEntries.push({ id: w.docId, ...w.payload });
+              results.push({ row: w.rowNum, id: w.docId, sku: w.sku, name: w.name, action: 'updated' });
+            } else {
+              const docRef = await this.firestore.collection('products').add(w.payload);
+              created++;
+              savedCacheEntries.push({ id: docRef.id, ...w.payload });
+              results.push({ row: w.rowNum, id: docRef.id, sku: w.sku, name: w.name, action: 'created' });
+            }
+          } catch (err: any) {
+            const msg = `${w.mode === 'update' ? 'Update' : 'Create'} failed: ${err?.message || 'Database error'}`;
+            errors.push({ row: w.rowNum, sku: w.sku, name: w.name, error: msg });
+            results.push({ row: w.rowNum, sku: w.sku, name: w.name, action: 'failed', error: msg });
+          }
+        })
+      );
+    }
+
+    // Update in-memory cache immediately instead of wiping cachedProducts=null (prevents post-import hang/rebuild storm)
+    if (savedCacheEntries.length > 0) {
+      this.publishCatalogChange();
+      if (Array.isArray(this.cachedProducts)) {
+        for (const entry of savedCacheEntries) {
+          const idx = this.cachedProducts.findIndex((p: any) => p.id === entry.id);
+          if (idx !== -1) {
+            this.cachedProducts[idx] = { ...this.cachedProducts[idx], ...entry };
+          } else {
+            this.cachedProducts.unshift(entry);
+          }
+        }
+        this.cacheExpiresAt = Date.now() + this.CACHE_TTL_MS;
+        try {
+          fs.promises.writeFile(this.DISK_CACHE_PATH, JSON.stringify(this.cachedProducts)).catch(() => {});
+        } catch (_) {}
+      } else {
+        this.invalidateCache();
+      }
+      try { this.seoService?.invalidateSitemapCache(); } catch (_) {}
+      try { this.categoriesService?.invalidateCache(); } catch (_) {}
+      try { this.subcategoriesService?.invalidateCache(); } catch (_) {}
+      try { this.brandsService?.invalidateCache(); } catch (_) {}
+    }
+
     return {
       success: true,
       total: items.length,
@@ -1995,6 +2140,7 @@ export class ProductsService implements OnModuleInit {
       updated,
       failed: errors.length,
       errors,
+      results,
     };
   }
 
