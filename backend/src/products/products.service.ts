@@ -198,7 +198,12 @@ export class ProductsService implements OnModuleInit {
     if (this.isRefreshing) return;
     this.isRefreshing = true;
     try {
-      await this.fetchFromFirestore();
+      if (!this.pendingFetchPromise) {
+        this.pendingFetchPromise = this.fetchFromFirestore().finally(() => {
+          this.pendingFetchPromise = null;
+        });
+      }
+      await this.pendingFetchPromise;
     } catch (err: any) {
       this.logger.error('Background cache refresh failed:', err?.message || err);
     } finally {
@@ -263,13 +268,76 @@ export class ProductsService implements OnModuleInit {
       ? 10000
       : Math.max(1, Math.min(10000, rawLimit || 12));
 
+    const statusParam = query.status ? String(query.status).toLowerCase().trim() : '';
+    const includeHidden = String(query.includeHidden).toLowerCase() === 'true' || statusParam === 'all' || ['hidden', 'pending_approval', 'rejected'].includes(statusParam);
+
+    // Cold-start fast path: if in-memory cache isn't warm yet and caller only needs a small landing/first page,
+    // query Firestore with .limit() directly instead of blocking on all 3,000+ products.
+    const isSimpleColdQuery =
+      !this.cachedProducts &&
+      page === 1 &&
+      limit <= 30 &&
+      !query.search &&
+      !query.category &&
+      !query.subcategory &&
+      !query.brand &&
+      !query.minPrice &&
+      !query.maxPrice &&
+      !query.compatibility &&
+      !query.attributes &&
+      !query.rating &&
+      !query.isOffer &&
+      !query.isOnSale &&
+      !query.isFavorite &&
+      !query.is_favorite &&
+      !query.isLiked &&
+      !query.is_liked;
+
+    if (isSimpleColdQuery) {
+      // Ensure full cache warms in background without blocking this request
+      this.refreshCacheInBackground().catch(() => {});
+      try {
+        const wantFeat = String(query.isFeatured ?? query.is_featured ?? query.featured).toLowerCase() === 'true';
+        const wantBest = String(query.isBestSeller ?? query.is_best_seller ?? query.bestseller).toLowerCase() === 'true';
+        const wantNew = String(query.isNew ?? query.is_new).toLowerCase() === 'true';
+        const col = this.firestore.collection('products');
+        let coldRef: FirebaseFirestore.Query = col;
+        if (wantFeat) coldRef = col.where('is_featured', '==', true);
+        else if (wantBest) coldRef = col.where('is_best_seller', '==', true);
+        else if (wantNew) coldRef = col.where('is_new', '==', true);
+
+        const coldSnap = await coldRef.limit(limit * 3).get();
+        let coldItems = coldSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as any));
+        if (!includeHidden) {
+          coldItems = coldItems.filter(p => p.status !== 'hidden' && p.status !== 'pending_approval' && p.status !== 'rejected');
+        }
+        if (statusParam && statusParam !== 'all') {
+          coldItems = coldItems.filter(p => (p.status || 'active').toLowerCase() === statusParam);
+        }
+        if (String(query.inStock).toLowerCase() === 'true') {
+          coldItems = coldItems.filter(p => p.in_stock !== false && (p.stock_count === undefined || Number(p.stock_count) > 0));
+        }
+        if (coldItems.length > 0) {
+          const sliced = coldItems.slice(0, limit);
+          return {
+            items: sliced,
+            total: sliced.length,
+            page: 1,
+            limit,
+            totalPages: 1,
+            hasMore: coldItems.length > limit,
+          };
+        }
+      } catch (_) {
+        // Fall through to full cache fetch
+      }
+    }
+
     // Fetch all products snapshot to enable multi-field filtering and full-text search
     const allProducts = await this.getAllProducts();
     let products = [...allProducts];
 
     // 0. Status filter (Active vs Hidden / Pending Approval) - hide hidden & pending products on storefront unless requested
-    const statusParam = query.status ? String(query.status).toLowerCase().trim() : '';
-    const includeHidden = String(query.includeHidden).toLowerCase() === 'true' || statusParam === 'all' || ['hidden', 'pending_approval', 'rejected'].includes(statusParam);
     if (!includeHidden) {
       products = products.filter(p => p.status !== 'hidden' && p.status !== 'pending_approval' && p.status !== 'rejected');
     }
