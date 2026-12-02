@@ -1,8 +1,10 @@
-import { Injectable, NotFoundException, BadRequestException, OnModuleInit, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, OnModuleInit, Logger, Optional, Inject, forwardRef } from '@nestjs/common';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { FirestoreService } from '../firebase/firestore.service';
 import { UploadService } from '../upload/upload.service';
+import { ProductsService } from '../products/products.service';
 
 @Injectable()
 export class BrandsService implements OnModuleInit {
@@ -11,13 +13,16 @@ export class BrandsService implements OnModuleInit {
   constructor(
     private readonly firestore: FirestoreService,
     private readonly uploadService: UploadService,
+    @Optional() @Inject(forwardRef(() => ProductsService)) private readonly productsService?: ProductsService,
   ) {}
 
   private cachedBrands: any[] | null = null;
   private cacheExpiresAt = 0;
   private isRefreshing = false;
   private readonly CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour memory TTL
-  private readonly DISK_CACHE_PATH = path.resolve(process.cwd(), '.brands-cache.json');
+  private readonly DISK_CACHE_PATH = process.env.K_SERVICE
+    ? path.join(os.tmpdir(), '.brands-cache.json')
+    : path.resolve(process.cwd(), '.brands-cache.json');
 
   async onModuleInit() {
     // 1. Immediately hydrate from local disk cache (< 2ms)
@@ -62,16 +67,29 @@ export class BrandsService implements OnModuleInit {
   }
 
   private async fetchFromFirestore(): Promise<any[]> {
+    let productItems: any[] | null = this.productsService?.getCachedProductsIfAvailable() || null;
+    if (!productItems) {
+      try {
+        const productsCachePath = this.productsService?.getProductsDiskCachePath()
+          || (process.env.K_SERVICE ? path.join(os.tmpdir(), '.products-cache.json') : path.resolve(process.cwd(), '.products-cache.json'));
+        if (fs.existsSync(productsCachePath)) {
+          const raw = fs.readFileSync(productsCachePath, 'utf-8');
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) productItems = parsed;
+        }
+      } catch (_) {}
+    }
+
     const [brandsSnap, productsSnap] = await Promise.all([
       this.firestore.collection('brands').get(),
-      this.firestore.collection('products').get(),
+      productItems ? Promise.resolve(null) : this.firestore.collection('products').get(),
     ]);
 
+    const allProducts = productItems || (productsSnap ? productsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as any)) : []);
     const brandCounts: Record<string, number> = {};
     const seenBrandNames = new Set<string>();
 
-    productsSnap.docs.forEach(doc => {
-      const p = doc.data() as any;
+    allProducts.forEach((p: any) => {
       if (p.status === 'hidden' || p.status === 'pending_approval' || p.status === 'rejected' || p.is_active === false) return;
       const bName = (p.brand || p.brand_name || '').trim();
       if (bName) {

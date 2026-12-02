@@ -61,7 +61,7 @@ export const api = onRequest(
     region: 'us-central1',
     // Browsers reach the API same-origin via Firebase Hosting (/api/** rewrite); only allow known origins.
     cors: getCorsOrigins(),
-    memory: '512MiB',
+    memory: '1GiB',
     timeoutSeconds: 60,
     minInstances: 0,
     maxInstances: 10,

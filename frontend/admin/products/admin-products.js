@@ -219,7 +219,8 @@
           return;
         }
         if (container) {
-          container.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-xs text-rose-400">Failed to load catalog products.</td></tr>`;
+          const safeMsg = String(err?.message || 'Server error').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          container.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-xs text-rose-500 space-y-2"><p>Failed to load catalog products (${safeMsg}).</p><button type="button" onclick="AdminProducts.fetchProductsPage()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs cursor-pointer">Retry</button></td></tr>`;
         }
       }
     },
@@ -568,24 +569,36 @@
     async applyBulkStatus(status) {
       let ids = Array.from(this.selectedIds);
       if (this.selectAllCatalog) {
-        const params = new URLSearchParams();
-        params.set('limit', '10000');
-        params.set('includeHidden', 'true');
+        const baseParams = new URLSearchParams();
+        baseParams.set('includeHidden', 'true');
         const q = (document.getElementById('products-search-input')?.value || '').trim();
         const cat = document.getElementById('products-category-filter')?.value || 'all';
         const sub = document.getElementById('products-subcategory-filter')?.value || 'all';
         const badge = document.getElementById('products-badge-filter')?.value || 'all';
         const st = document.getElementById('products-status-filter')?.value || 'all';
-        if (q) params.set('search', q);
-        if (cat !== 'all') params.set('category', cat);
-        if (sub !== 'all') params.set('subcategory', sub);
-        params.set('status', st);
-        if (badge === 'featured') params.set('isFeatured', 'true');
-        if (badge === 'favorite') params.set('isFavorite', 'true');
-        if (badge === 'offer') params.set('isOffer', 'true');
-        const res = await AdminApp.api(`/api/products?${params.toString()}`);
-        const allItems = Array.isArray(res) ? res : (res.items || []);
-        ids = allItems.map((p) => p.id).filter(Boolean);
+        if (q) baseParams.set('search', q);
+        if (cat !== 'all') baseParams.set('category', cat);
+        if (sub !== 'all') baseParams.set('subcategory', sub);
+        baseParams.set('status', st);
+        if (badge === 'featured') baseParams.set('isFeatured', 'true');
+        if (badge === 'favorite') baseParams.set('isFavorite', 'true');
+        if (badge === 'offer') baseParams.set('isOffer', 'true');
+
+        const collected = [];
+        let pg = 1;
+        let maxPg = 1;
+        do {
+          const p = new URLSearchParams(baseParams.toString());
+          p.set('page', String(pg));
+          p.set('limit', '250');
+          const res = await AdminApp.api(`/api/products?${p.toString()}`);
+          const batch = Array.isArray(res) ? res : (res.items || []);
+          maxPg = Number(res?.totalPages || 1);
+          collected.push(...batch.map((x) => x.id).filter(Boolean));
+          if (batch.length < 250) break;
+          pg++;
+        } while (pg <= maxPg && pg <= 100);
+        ids = collected;
       }
       if (ids.length === 0) return;
 

@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, OnModuleInit, Logger, Optional, Inject, forwardRef } from '@nestjs/common';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { FirestoreService } from '../firebase/firestore.service';
 import { UploadService } from '../upload/upload.service';
@@ -65,9 +66,19 @@ export class ProductsService implements OnModuleInit {
   private isRefreshing = false;
   private pendingFetchPromise: Promise<any[]> | null = null;
   private readonly CACHE_TTL_MS = 60 * 60 * 1000;
-  private readonly DISK_CACHE_PATH = path.resolve(process.cwd(), '.products-cache.json');
+  private readonly DISK_CACHE_PATH = process.env.K_SERVICE
+    ? path.join(os.tmpdir(), '.products-cache.json')
+    : path.resolve(process.cwd(), '.products-cache.json');
   private productSalesMap: Map<string, number> = new Map();
   private productSalesExpiresAt = 0;
+
+  getCachedProductsIfAvailable(): any[] | null {
+    return Array.isArray(this.cachedProducts) && this.cachedProducts.length > 0 ? this.cachedProducts : null;
+  }
+
+  getProductsDiskCachePath(): string {
+    return this.DISK_CACHE_PATH;
+  }
 
   async getProductSalesMap(): Promise<Map<string, number>> {
     if (this.productSalesMap.size > 0 && Date.now() < this.productSalesExpiresAt) {
@@ -1837,12 +1848,12 @@ export class ProductsService implements OnModuleInit {
     let created = 0;
     let updated = 0;
 
-    // Reuse hydrated in-memory products if available so chunked bulk batches don't re-read 2,100+ docs from Firestore repeatedly
+    // Reuse hydrated in-memory products, categories, and subcategories so chunked bulk batches don't re-read Firestore repeatedly
     const hasMemCache = Array.isArray(this.cachedProducts) && this.cachedProducts.length > 0;
-    const [snap, catSnap, subSnap] = await Promise.all([
+    const [snap, catList, subList] = await Promise.all([
       hasMemCache ? Promise.resolve(null) : this.firestore.collection('products').get(),
-      this.firestore.collection('categories').get(),
-      this.firestore.collection('subcategories').get(),
+      this.categoriesService ? this.categoriesService.findAll() : this.firestore.collection('categories').get().then(s => s.docs.map(d => ({ id: d.id, ...d.data() }))),
+      this.subcategoriesService ? this.subcategoriesService.findAll(undefined, 'true') : this.firestore.collection('subcategories').get().then(s => s.docs.map(d => ({ id: d.id, ...d.data() }))),
     ]);
 
     const existingBySku = new Map<string, { id: string; data: any }>();
@@ -1870,21 +1881,17 @@ export class ProductsService implements OnModuleInit {
     }
 
     const catByKey = new Map<string, any>();
-    catSnap.docs.forEach(doc => {
-      const d = doc.data() as any;
-      const item = { id: doc.id, ...d };
-      if (doc.id) catByKey.set(doc.id.toLowerCase(), item);
-      if (d.slug) catByKey.set(String(d.slug).trim().toLowerCase(), item);
-      if (d.name) catByKey.set(String(d.name).trim().toLowerCase(), item);
+    (Array.isArray(catList) ? catList : []).forEach((d: any) => {
+      if (d.id) catByKey.set(String(d.id).toLowerCase(), d);
+      if (d.slug) catByKey.set(String(d.slug).trim().toLowerCase(), d);
+      if (d.name) catByKey.set(String(d.name).trim().toLowerCase(), d);
     });
 
     const subByKey = new Map<string, any>();
-    subSnap.docs.forEach(doc => {
-      const d = doc.data() as any;
-      const item = { id: doc.id, ...d };
-      if (doc.id) subByKey.set(doc.id.toLowerCase(), item);
-      if (d.slug) subByKey.set(String(d.slug).trim().toLowerCase(), item);
-      if (d.name) subByKey.set(String(d.name).trim().toLowerCase(), item);
+    (Array.isArray(subList) ? subList : []).forEach((d: any) => {
+      if (d.id) subByKey.set(String(d.id).toLowerCase(), d);
+      if (d.slug) subByKey.set(String(d.slug).trim().toLowerCase(), d);
+      if (d.name) subByKey.set(String(d.name).trim().toLowerCase(), d);
     });
 
     const requiresCreateApproval = this.adminService ? await this.adminService.isApprovalRequired('products', 'create') : false;

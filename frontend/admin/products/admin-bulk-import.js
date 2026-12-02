@@ -852,9 +852,8 @@
     },
 
     async fetchExportProducts(scope) {
-      const params = new URLSearchParams();
-      params.set('limit', '10000');
-      params.set('includeHidden', 'true');
+      const baseParams = new URLSearchParams();
+      baseParams.set('includeHidden', 'true');
 
       const useFilter = scope === 'filtered' || (scope === 'selected' && window.AdminProducts?.selectAllCatalog);
       if (useFilter) {
@@ -863,25 +862,45 @@
         const sub = document.getElementById('products-subcategory-filter')?.value || 'all';
         const badge = document.getElementById('products-badge-filter')?.value || 'all';
         const status = document.getElementById('products-status-filter')?.value || 'all';
-        if (q) params.set('search', q);
-        if (cat !== 'all') params.set('category', cat);
-        if (sub !== 'all') params.set('subcategory', sub);
-        params.set('status', status);
-        if (badge === 'featured') params.set('isFeatured', 'true');
-        if (badge === 'favorite') params.set('isFavorite', 'true');
-        if (badge === 'offer') params.set('isOffer', 'true');
+        if (q) baseParams.set('search', q);
+        if (cat !== 'all') baseParams.set('category', cat);
+        if (sub !== 'all') baseParams.set('subcategory', sub);
+        baseParams.set('status', status);
+        if (badge === 'featured') baseParams.set('isFeatured', 'true');
+        if (badge === 'favorite') baseParams.set('isFavorite', 'true');
+        if (badge === 'offer') baseParams.set('isOffer', 'true');
       } else {
-        params.set('status', 'all');
+        baseParams.set('status', 'all');
       }
 
-      const res = await AdminApp.api(`/api/products?${params.toString()}`);
-      let items = Array.isArray(res) ? res : (res.items || []);
+      // Paginate in 250-item chunks so Cloud Functions / Hosting never hits HTTP response size limits (500)
+      const PAGE_LIMIT = 250;
+      const allItems = [];
+      let page = 1;
+      let totalPages = 1;
+
+      do {
+        const params = new URLSearchParams(baseParams.toString());
+        params.set('page', String(page));
+        params.set('limit', String(PAGE_LIMIT));
+
+        const res = await AdminApp.api(`/api/products?${params.toString()}`);
+        const batch = Array.isArray(res) ? res : (res.items || []);
+        totalPages = Number(res?.totalPages || 1);
+        allItems.push(...batch);
+
+        const totalHint = Number(res?.total || allItems.length);
+        this.setExportBanner(`Fetching products from database... (${allItems.length.toLocaleString()} / ${totalHint.toLocaleString()})`, 'info');
+
+        if (batch.length < PAGE_LIMIT) break;
+        page++;
+      } while (page <= totalPages && page <= 100);
 
       if (scope === 'selected' && !window.AdminProducts?.selectAllCatalog) {
         const selIds = window.AdminProducts?.selectedIds || new Set();
-        items = items.filter((p) => selIds.has(p.id));
+        return allItems.filter((p) => selIds.has(p.id));
       }
-      return items;
+      return allItems;
     },
 
     async runExport() {

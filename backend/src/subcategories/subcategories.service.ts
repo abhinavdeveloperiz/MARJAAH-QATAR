@@ -9,6 +9,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { FirestoreService } from '../firebase/firestore.service';
 import { UploadService } from '../upload/upload.service';
@@ -30,7 +31,9 @@ export class SubcategoriesService implements OnModuleInit {
   private cacheExpiresAt = 0;
   private isRefreshing = false;
   private readonly CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour memory TTL
-  private readonly DISK_CACHE_PATH = path.resolve(process.cwd(), '.subcategories-cache.json');
+  private readonly DISK_CACHE_PATH = process.env.K_SERVICE
+    ? path.join(os.tmpdir(), '.subcategories-cache.json')
+    : path.resolve(process.cwd(), '.subcategories-cache.json');
 
   async onModuleInit() {
     // 1. Instantly hydrate from local disk cache (< 2ms)
@@ -80,12 +83,15 @@ export class SubcategoriesService implements OnModuleInit {
   private async getProductCounts(): Promise<Record<string, number>> {
     const counts: Record<string, number> = {};
     try {
-      let products: any[] | null = null;
-      const productsCachePath = path.resolve(process.cwd(), '.products-cache.json');
-      if (fs.existsSync(productsCachePath)) {
-        const raw = fs.readFileSync(productsCachePath, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) products = parsed;
+      let products: any[] | null = this.productsService?.getCachedProductsIfAvailable() || null;
+      if (!products) {
+        const productsCachePath = this.productsService?.getProductsDiskCachePath()
+          || (process.env.K_SERVICE ? path.join(os.tmpdir(), '.products-cache.json') : path.resolve(process.cwd(), '.products-cache.json'));
+        if (fs.existsSync(productsCachePath)) {
+          const raw = fs.readFileSync(productsCachePath, 'utf-8');
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) products = parsed;
+        }
       }
       if (!products) {
         const snap = await this.firestore.collection('products').get();
