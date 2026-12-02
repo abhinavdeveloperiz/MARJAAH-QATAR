@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const MAX_ROWS = 500;
+  const MAX_ROWS = 5000;
   const BATCH_SIZE = 25;
 
   const TEMPLATE_COLUMNS = [
@@ -746,6 +746,217 @@
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+    },
+
+    openExportModal(defaultScope = 'all') {
+      const modal = document.getElementById('bulk-export-modal');
+      if (!modal) return;
+
+      const total = window.AdminProducts?.totalProducts || window.AdminProducts?.products?.length || 0;
+      const isAllSelected = Boolean(window.AdminProducts?.selectAllCatalog);
+      const selCount = isAllSelected ? total : (window.AdminProducts?.selectedIds?.size || 0);
+
+      const allCountEl = document.getElementById('export-scope-all-count');
+      const selCountEl = document.getElementById('export-scope-selected-count');
+      const selRadio = document.getElementById('export-scope-selected-radio');
+      const selWrap = document.getElementById('export-scope-selected-wrap');
+
+      if (allCountEl) allCountEl.textContent = `${total.toLocaleString()} items`;
+      if (selCountEl) selCountEl.textContent = `${selCount.toLocaleString()} selected`;
+      if (selRadio) selRadio.disabled = selCount === 0;
+      if (selWrap) selWrap.classList.toggle('opacity-50', selCount === 0);
+
+      const targetScope = (defaultScope === 'selected' && selCount > 0) ? 'selected' : 'all';
+      const radioToCheck = document.querySelector(`input[name="bulk-export-scope"][value="${targetScope}"]`);
+      if (radioToCheck) radioToCheck.checked = true;
+
+      this.setExportBanner('');
+      modal.classList.remove('hidden');
+    },
+
+    closeExportModal() {
+      const modal = document.getElementById('bulk-export-modal');
+      if (modal) modal.classList.add('hidden');
+    },
+
+    setExportBanner(msg, type = 'error') {
+      const el = document.getElementById('bulk-export-status-banner');
+      if (!el) return;
+      if (!msg) {
+        el.classList.add('hidden');
+        el.innerHTML = '';
+        return;
+      }
+      const cls = type === 'error'
+        ? 'bg-rose-50 border-rose-200 text-rose-800'
+        : 'bg-indigo-50 border-indigo-200 text-indigo-800';
+      el.className = `p-3 rounded-xl border text-xs font-semibold ${cls}`;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    },
+
+    mapProductToTemplateRow(p) {
+      const clip = (v) => {
+        const s = String(v ?? '');
+        return s.length > 32000 ? s.slice(0, 32000) : s;
+      };
+      const isPlaceholder = (url) => !url || String(url).includes('/placeholder.svg');
+      const rawImgs = Array.isArray(p.images) ? p.images : (p.image ? [p.image] : []);
+      const cleanImgs = [...new Set(rawImgs.map((u) => String(u || '').trim()).filter((u) => u && !isPlaceholder(u)))];
+
+      let specsStr = '';
+      if (Array.isArray(p.specifications)) {
+        specsStr = p.specifications
+          .map((s) => {
+            const k = s?.key || s?.label || '';
+            const v = s?.value || '';
+            return k ? `${k}: ${v}` : '';
+          })
+          .filter(Boolean)
+          .join(' | ');
+      } else if (typeof p.specifications === 'string') {
+        specsStr = p.specifications;
+      }
+
+      const stockVal = p.stock_count !== undefined && p.stock_count !== null ? p.stock_count : (p.stock ?? 0);
+      return {
+        'SKU': clip(p.sku || ''),
+        'Product Name (EN)': clip(p.name || ''),
+        'Product Name (AR)': clip(p.name_ar || ''),
+        'Category': clip(p.category || ''),
+        'Subcategory': clip(p.subcategory || ''),
+        'Brand': clip(p.brand || ''),
+        'Price (QAR)': p.price !== undefined && p.price !== null ? Number(p.price) : '',
+        'Old Price (QAR)': p.original_price !== undefined && p.original_price !== null ? Number(p.original_price) : '',
+        'Stock Quantity': stockVal !== '' ? Number(stockVal) : 0,
+        'Colour': clip(p.colour || p.color || ''),
+        'Status (Active/Hidden)': p.status === 'hidden' ? 'Hidden' : 'Active',
+        'Short Description (EN)': clip(p.short_description || ''),
+        'Short Description (AR)': clip(p.short_description_ar || ''),
+        'Full Description (EN)': clip(p.description || ''),
+        'Full Description (AR)': clip(p.description_ar || ''),
+        'Specifications': clip(specsStr),
+        "What's in the Box (EN)": clip(p.whats_in_box || ''),
+        "What's in the Box (AR)": clip(p.whats_in_box_ar || ''),
+        'Warranty': clip(p.warranty || ''),
+        'Compatibility': clip(p.compatibility || ''),
+        'Featured (Yes/No)': (p.is_featured || p.featured) ? 'Yes' : 'No',
+        'Liked (Yes/No)': (p.is_favorite || p.is_liked) ? 'Yes' : 'No',
+        'Offer Title': clip(p.offer_title || ''),
+        'Offer Badge': clip(p.offer_badge || ''),
+        'SEO Title': clip(p.seo_title || ''),
+        'Meta Description': clip(p.meta_description || ''),
+        'URL Slug': clip(p.slug || ''),
+        'Image URLs': clip(cleanImgs.join(', ')),
+      };
+    },
+
+    async fetchExportProducts(scope) {
+      const params = new URLSearchParams();
+      params.set('limit', '10000');
+      params.set('includeHidden', 'true');
+
+      const useFilter = scope === 'filtered' || (scope === 'selected' && window.AdminProducts?.selectAllCatalog);
+      if (useFilter) {
+        const q = (document.getElementById('products-search-input')?.value || '').trim();
+        const cat = document.getElementById('products-category-filter')?.value || 'all';
+        const sub = document.getElementById('products-subcategory-filter')?.value || 'all';
+        const badge = document.getElementById('products-badge-filter')?.value || 'all';
+        const status = document.getElementById('products-status-filter')?.value || 'all';
+        if (q) params.set('search', q);
+        if (cat !== 'all') params.set('category', cat);
+        if (sub !== 'all') params.set('subcategory', sub);
+        params.set('status', status);
+        if (badge === 'featured') params.set('isFeatured', 'true');
+        if (badge === 'favorite') params.set('isFavorite', 'true');
+        if (badge === 'offer') params.set('isOffer', 'true');
+      } else {
+        params.set('status', 'all');
+      }
+
+      const res = await AdminApp.api(`/api/products?${params.toString()}`);
+      let items = Array.isArray(res) ? res : (res.items || []);
+
+      if (scope === 'selected' && !window.AdminProducts?.selectAllCatalog) {
+        const selIds = window.AdminProducts?.selectedIds || new Set();
+        items = items.filter((p) => selIds.has(p.id));
+      }
+      return items;
+    },
+
+    async runExport() {
+      const btn = document.getElementById('bulk-export-submit-btn');
+      const scope = document.querySelector('input[name="bulk-export-scope"]:checked')?.value || 'all';
+      const format = document.querySelector('input[name="bulk-export-format"]:checked')?.value || 'xlsx';
+
+      this.setExportBanner('Fetching products from database...', 'info');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Exporting...';
+      }
+
+      try {
+        const products = await this.fetchExportProducts(scope);
+        if (!products || products.length === 0) {
+          this.setExportBanner('No products matched the selected export scope.', 'error');
+          return;
+        }
+
+        const headers = TEMPLATE_COLUMNS.map((c) => c.key);
+        const exportRows = products.map((p) => this.mapProductToTemplateRow(p));
+        const dateTag = new Date().toISOString().slice(0, 10);
+
+        if (format === 'xlsx') {
+          if (typeof window.XLSX === 'undefined') {
+            this.setExportBanner('Excel library is still loading. Try CSV or wait a moment.', 'error');
+            return;
+          }
+          const wb = window.XLSX.utils.book_new();
+          const ws = window.XLSX.utils.json_to_sheet(exportRows, { header: headers });
+          ws['!cols'] = headers.map((h) => ({ wch: Math.max(h.length + 4, 22) }));
+          window.XLSX.utils.book_append_sheet(wb, ws, 'Products');
+
+          const guideRows = TEMPLATE_COLUMNS.map((c) => ({
+            'Column Header': c.key,
+            'Requirement': c.required ? 'MANDATORY' : 'Optional',
+            'Instructions & Format': c.note,
+          }));
+          const wsGuide = window.XLSX.utils.json_to_sheet(guideRows);
+          wsGuide['!cols'] = [{ wch: 26 }, { wch: 14 }, { wch: 75 }];
+          window.XLSX.utils.book_append_sheet(wb, wsGuide, 'Field Guide');
+
+          window.XLSX.writeFile(wb, `marjaah-products-export-${dateTag}.xlsx`);
+        } else {
+          const escapeCsv = (val) => {
+            const str = String(val ?? '');
+            if (/[",\n\r]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
+            return str;
+          };
+          const lines = [
+            headers.map(escapeCsv).join(','),
+            ...exportRows.map((row) => headers.map((h) => escapeCsv(row[h] ?? '')).join(',')),
+          ];
+          const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `marjaah-products-export-${dateTag}.csv`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }
+
+        AdminApp.toast(`Exported ${exportRows.length.toLocaleString()} product(s) to ${format.toUpperCase()}.`, 'success');
+        this.closeExportModal();
+      } catch (err) {
+        this.setExportBanner(err?.message || 'Failed to export products.', 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Export File';
+        }
+      }
     },
   };
 })();

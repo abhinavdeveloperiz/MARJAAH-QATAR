@@ -1605,6 +1605,7 @@ export class ProductsService implements OnModuleInit {
     const docRef = this.firestore.doc('products', id);
     const doc = await docRef.get();
     if (!doc.exists) {
+      this.removeCachedProduct(id);
       throw new NotFoundException(`Product ${id} not found`);
     }
 
@@ -2148,6 +2149,7 @@ export class ProductsService implements OnModuleInit {
     const docRef = this.firestore.doc('products', id);
     const doc = await docRef.get();
     if (!doc.exists) {
+      this.removeCachedProduct(id);
       throw new NotFoundException(`Product ${id} not found`);
     }
 

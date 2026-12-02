@@ -8,6 +8,7 @@
     brands: [],
     selectedProdId: null,
     selectedIds: new Set(),
+    selectAllCatalog: false,
     pendingFlagKeys: new Set(),
     modalImages: [],
     isUploadingImages: false,
@@ -464,6 +465,9 @@
     },
 
     toggleSelect(id) {
+      if (this.selectAllCatalog) {
+        this.selectAllCatalog = false;
+      }
       if (this.selectedIds.has(id)) {
         this.selectedIds.delete(id);
       } else {
@@ -474,29 +478,115 @@
 
     toggleSelectAll(checked) {
       if (checked) {
+        this.selectAllCatalog = true;
         this.products.forEach((p) => this.selectedIds.add(p.id));
       } else {
+        this.selectAllCatalog = false;
         this.selectedIds.clear();
       }
       this.renderTable();
     },
 
+    selectAllAcrossCatalog() {
+      this.selectAllCatalog = true;
+      this.products.forEach((p) => this.selectedIds.add(p.id));
+      this.renderTable();
+    },
+
+    clearSelection() {
+      this.selectAllCatalog = false;
+      this.selectedIds.clear();
+      this.renderTable();
+    },
+
+    toggleHeaderMenu(e) {
+      if (e) e.stopPropagation();
+      const menu = document.getElementById('products-more-menu');
+      if (!menu) return;
+      const willOpen = menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', !willOpen);
+      if (willOpen) {
+        this.updateBulkBar();
+        const onDocClick = (ev) => {
+          const wrap = document.getElementById('products-more-menu-wrap');
+          if (wrap && !wrap.contains(ev.target)) {
+            menu.classList.add('hidden');
+            document.removeEventListener('click', onDocClick);
+          }
+        };
+        setTimeout(() => document.addEventListener('click', onDocClick), 0);
+      }
+    },
+
+    closeHeaderMenu() {
+      const menu = document.getElementById('products-more-menu');
+      if (menu) menu.classList.add('hidden');
+    },
+
     updateBulkBar() {
       const bar = document.getElementById('products-bulk-bar');
       const countEl = document.getElementById('products-bulk-count');
+      const selectAllBtn = document.getElementById('products-select-all-catalog-btn');
+      const headerCb = document.getElementById('products-select-all-checkbox');
+      const menuExportSelBtn = document.getElementById('products-menu-export-selected-btn');
+      const menuSelCount = document.getElementById('products-menu-selected-count');
+
+      const totalCatalog = this.totalProducts || this.products.length || 0;
+      const effectiveCount = this.selectAllCatalog ? totalCatalog : this.selectedIds.size;
+
+      if (headerCb) {
+        const allPageChecked = this.products.length > 0 && this.products.every((p) => this.selectedIds.has(p.id));
+        headerCb.checked = this.selectAllCatalog || allPageChecked;
+      }
+
+      if (menuExportSelBtn && menuSelCount) {
+        menuExportSelBtn.classList.toggle('hidden', effectiveCount === 0);
+        menuSelCount.textContent = effectiveCount.toLocaleString();
+      }
+
       if (!bar) return;
 
-      const size = this.selectedIds.size;
-      if (size > 0) {
+      if (effectiveCount > 0) {
         bar.classList.remove('hidden');
-        if (countEl) countEl.textContent = `${size} selected`;
+        if (countEl) {
+          countEl.textContent = this.selectAllCatalog
+            ? `All ${totalCatalog.toLocaleString()} products selected`
+            : `${effectiveCount.toLocaleString()} selected`;
+        }
+        if (selectAllBtn) {
+          const showUpgradeBtn = !this.selectAllCatalog && totalCatalog > this.selectedIds.size;
+          selectAllBtn.classList.toggle('hidden', !showUpgradeBtn);
+          if (showUpgradeBtn) {
+            selectAllBtn.textContent = `Select all ${totalCatalog.toLocaleString()} products`;
+          }
+        }
       } else {
         bar.classList.add('hidden');
       }
     },
 
     async applyBulkStatus(status) {
-      const ids = Array.from(this.selectedIds);
+      let ids = Array.from(this.selectedIds);
+      if (this.selectAllCatalog) {
+        const params = new URLSearchParams();
+        params.set('limit', '10000');
+        params.set('includeHidden', 'true');
+        const q = (document.getElementById('products-search-input')?.value || '').trim();
+        const cat = document.getElementById('products-category-filter')?.value || 'all';
+        const sub = document.getElementById('products-subcategory-filter')?.value || 'all';
+        const badge = document.getElementById('products-badge-filter')?.value || 'all';
+        const st = document.getElementById('products-status-filter')?.value || 'all';
+        if (q) params.set('search', q);
+        if (cat !== 'all') params.set('category', cat);
+        if (sub !== 'all') params.set('subcategory', sub);
+        params.set('status', st);
+        if (badge === 'featured') params.set('isFeatured', 'true');
+        if (badge === 'favorite') params.set('isFavorite', 'true');
+        if (badge === 'offer') params.set('isOffer', 'true');
+        const res = await AdminApp.api(`/api/products?${params.toString()}`);
+        const allItems = Array.isArray(res) ? res : (res.items || []);
+        ids = allItems.map((p) => p.id).filter(Boolean);
+      }
       if (ids.length === 0) return;
 
       try {
@@ -1856,17 +1946,28 @@
           // Deletion needs another admin's approval: the product stays, so put it back.
           AdminApp.toast(res.message || 'Delete request submitted for approval.', 'info');
         } else {
+          this.selectedIds.delete(prodId);
+          this._pageCache?.clear();
           window.SmartCache?.removeProduct(prodId);
           AdminApp.toast('Product deleted successfully.', 'success');
         }
         await this.load();
       } catch (err) {
+        const msg = String(err?.message || '');
+        if (/not found|404/i.test(msg)) {
+          this.selectedIds.delete(prodId);
+          this._pageCache?.clear();
+          window.SmartCache?.removeProduct(prodId);
+          AdminApp.toast('Product was already deleted — cleared stale entry from list.', 'info');
+          await this.load();
+          return;
+        }
         if (removed) {
           this.products.splice(Math.min(removedIndex, this.products.length), 0, removed);
           this.totalProducts = prevTotal;
           this.renderTable();
         }
-        AdminApp.toast((err.message || 'Failed to delete product') + ' — the product was restored.', 'error');
+        AdminApp.toast((msg || 'Failed to delete product') + ' — the product was restored.', 'error');
       }
     },
   };
