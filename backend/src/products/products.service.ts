@@ -1296,8 +1296,25 @@ export class ProductsService implements OnModuleInit {
   // DYNAMIC "YOU MAY ALSO LIKE" RECOMMENDATIONS (Requirement 5)
   // ═══════════════════════════════════════════════════════════════════════════
   async getRecommendations(slugOrId: string, limit = 8) {
-    const allProducts = await this.getAllProducts();
-    const current = allProducts.find(p => p.id === slugOrId || p.slug === slugOrId);
+    let allProducts = this.getCachedProductsIfAvailable();
+    let current: any = null;
+
+    if (!allProducts) {
+      // Cold-start fast path: don't block on downloading all 3,000+ products
+      this.refreshCacheInBackground().catch(() => {});
+      current = await this.findOne(slugOrId).catch(() => null);
+      const col = this.firestore.collection('products');
+      const curCat = current?.category || current?.category_slug || '';
+      let snap: FirebaseFirestore.QuerySnapshot;
+      if (curCat) {
+        snap = await col.where('category', '==', curCat).limit(limit * 4).get();
+      } else {
+        snap = await col.limit(limit * 4).get();
+      }
+      allProducts = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as any));
+    } else {
+      current = allProducts.find(p => p.id === slugOrId || p.slug === slugOrId);
+    }
 
     // Filter out current product and hidden/pending products
     const candidates = allProducts.filter(p => {

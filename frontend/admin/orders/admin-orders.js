@@ -19,10 +19,19 @@ function AdminOrders_payLabel(o) {
     selectedOrder: null,
     selectedInvoiceOrder: null,
     catalogProducts: [],
+    catalogLoading: false,
+    pickerItems: [],
+    pickerTotal: 0,
+    pickerTotalPages: 1,
+    pickerLoading: false,
+    pickerError: null,
+    pickerFetchSeq: 0,
     storeLocations: [],
     orderCart: [],
     searchDebounceTimer: null,
     pickerDebounceTimer: null,
+    pickerPage: 1,
+    pickerPageSize: 10,
 
     onSearchInput() {
       clearTimeout(this.searchDebounceTimer);
@@ -34,8 +43,53 @@ function AdminOrders_payLabel(o) {
     onPickerSearchInput() {
       clearTimeout(this.pickerDebounceTimer);
       this.pickerDebounceTimer = setTimeout(() => {
+        this.pickerPage = 1;
+        this.fetchPickerProducts();
+      }, 250);
+    },
+
+    setPickerPage(page) {
+      this.pickerPage = Math.max(1, page);
+      this.fetchPickerProducts();
+    },
+
+    async fetchPickerProducts() {
+      const seq = ++this.pickerFetchSeq;
+      this.pickerLoading = true;
+      this.pickerError = null;
+      this.renderProductPickerList();
+
+      const rawQ = document.getElementById('create-order-product-search')?.value || '';
+      const q = rawQ.trim();
+      const params = new URLSearchParams({
+        page: String(this.pickerPage),
+        limit: String(this.pickerPageSize),
+        includeHidden: 'true',
+        status: 'all',
+      });
+      if (q) params.set('search', q);
+
+      try {
+        const res = await AdminApp.api(`/api/products?${params.toString()}`);
+        if (seq !== this.pickerFetchSeq) return;
+
+        const items = res?.items || res?.products || res?.data || (Array.isArray(res) ? res : []);
+        const total = Number(res?.total !== undefined ? res.total : items.length);
+        const totalPages = Math.max(1, Number(res?.totalPages || Math.ceil(total / this.pickerPageSize) || 1));
+
+        this.pickerItems = items;
+        this.pickerTotal = total;
+        this.pickerTotalPages = totalPages;
+        if (this.pickerPage > totalPages) this.pickerPage = totalPages;
+        this.pickerLoading = false;
         this.renderProductPickerList();
-      }, 200);
+      } catch (err) {
+        if (seq !== this.pickerFetchSeq) return;
+        console.warn('Failed to fetch picker products:', err);
+        this.pickerLoading = false;
+        this.pickerError = err?.message || 'Failed to load products';
+        this.renderProductPickerList();
+      }
     },
 
     async load() {
@@ -114,21 +168,31 @@ function AdminOrders_payLabel(o) {
       ];
     },
 
-    async preloadCatalogProducts() {
-      if (this.catalogProducts && this.catalogProducts.length > 0) return;
+    preloadCatalogProducts() {
+      if (this.catalogProducts && this.catalogProducts.length > 0) return Promise.resolve();
       const cached = window.SmartCache?.getProducts();
       if (cached && cached.length > 0) {
         this.catalogProducts = cached;
-        return;
+        return Promise.resolve();
       }
-      try {
-        const prodData = await AdminApp.api('/api/products?limit=10000&includeHidden=true&status=all').catch(() => null);
-        const list = prodData?.products || prodData?.items || prodData?.data || (Array.isArray(prodData) ? prodData : []);
-        if (list.length > 0) {
-          this.catalogProducts = list;
-          window.SmartCache?.setProducts(list);
-        }
-      } catch (_) { }
+      // Share one in-flight request so opening the dialog doesn't start a second download.
+      if (!this.catalogRequest) {
+        this.catalogLoading = true;
+        this.catalogRequest = AdminApp.api('/api/products?limit=10000&includeHidden=true&status=all')
+          .then((data) => {
+            const list = data?.products || data?.items || data?.data || (Array.isArray(data) ? data : []);
+            if (list.length > 0) {
+              this.catalogProducts = list;
+              window.SmartCache?.setProducts(list);
+            }
+          })
+          .catch((e) => console.warn('Failed to fetch catalog for order picker:', e))
+          .finally(() => {
+            this.catalogRequest = null;
+            this.catalogLoading = false;
+          });
+      }
+      return this.catalogRequest;
     },
 
     renderTable() {
@@ -827,38 +891,25 @@ function AdminOrders_payLabel(o) {
       await this.confirmDeleteOrder(orderId, orderNum);
     },
 
-    async openCreateOrderModal() {
+    openCreateOrderModal() {
       this.orderCart = [];
+      this.pickerPage = 1;
       document.getElementById('create-order-form').reset();
       this.toggleCreateOrderFulfillment('delivery');
-      this.renderOrderCart();
+      // Show the dialog first; data fills in as it arrives.
+      document.getElementById('create-order-modal').classList.remove('hidden');
 
-      if (!this.storeLocations || this.storeLocations.length === 0) {
-        await this.loadStoreLocations();
-      }
-      const locSelect = document.getElementById('create-order-pickup-location');
-      if (locSelect) {
+      const fillLocations = () => {
+        const locSelect = document.getElementById('create-order-pickup-location');
+        if (!locSelect) return;
         locSelect.innerHTML = this.storeLocations.map((l) => `
           <option value="${l.id}">${l.name} — ${l.address}, ${l.city || 'Doha'}</option>
         `).join('');
-      }
+      };
+      if (this.storeLocations.length) fillLocations();
+      else this.loadStoreLocations().then(fillLocations);
 
-      if (this.catalogProducts.length === 0) {
-        await this.preloadCatalogProducts();
-      }
-      if (this.catalogProducts.length === 0) {
-        try {
-          const res = await AdminApp.api('/api/products?limit=10000&includeHidden=true&status=all');
-          const list = res?.products || res?.items || res?.data || (Array.isArray(res) ? res : []);
-          this.catalogProducts = list;
-          if (list.length > 0) window.SmartCache?.setProducts(list);
-        } catch (e) {
-          console.warn('Failed to fetch catalog for order picker:', e);
-        }
-      }
-      this.renderProductPickerList();
-
-      document.getElementById('create-order-modal').classList.remove('hidden');
+      this.fetchPickerProducts();
     },
 
     closeCreateOrderModal() {
@@ -880,20 +931,46 @@ function AdminOrders_payLabel(o) {
 
     renderProductPickerList() {
       const container = document.getElementById('create-order-product-results');
+      const paginationEl = document.getElementById('create-order-product-pagination');
       if (!container) return;
 
-      const q = (document.getElementById('create-order-product-search')?.value || '').toLowerCase().trim();
-      const filtered = this.catalogProducts.filter((p) => {
-        if (!q) return true;
-        return (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q);
-      }).slice(0, 15);
-
-      if (filtered.length === 0) {
-        container.innerHTML = `<p class="p-3 text-xs text-slate-400 text-center">No products matching "${q}"</p>`;
+      if (this.pickerLoading) {
+        container.innerHTML = `
+          <div class="flex flex-col items-center justify-center py-6 gap-2 text-xs text-slate-400">
+            <div class="w-5 h-5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+            <span>Loading catalog products...</span>
+          </div>`;
+        if (paginationEl) paginationEl.innerHTML = '';
         return;
       }
 
-      container.innerHTML = filtered.map((p) => {
+      if (this.pickerError) {
+        container.innerHTML = `
+          <div class="p-3 text-center space-y-2">
+            <p class="text-xs text-rose-400">${this.pickerError}</p>
+            <button type="button" onclick="AdminOrders.fetchPickerProducts()" class="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition">Retry</button>
+          </div>`;
+        if (paginationEl) paginationEl.innerHTML = '';
+        return;
+      }
+
+      const rawQ = document.getElementById('create-order-product-search')?.value || '';
+      const q = rawQ.toLowerCase().trim();
+      const pageItems = this.pickerItems || [];
+
+      if (pageItems.length === 0) {
+        container.innerHTML = q
+          ? `<p class="p-3 text-xs text-slate-400 text-center">No products matching "${rawQ.trim()}"</p>`
+          : `<p class="p-3 text-xs text-slate-400 text-center">No products found.</p>`;
+        if (paginationEl) paginationEl.innerHTML = '';
+        return;
+      }
+
+      const totalItems = this.pickerTotal || pageItems.length;
+      const totalPages = this.pickerTotalPages || 1;
+      const startIdx = (this.pickerPage - 1) * this.pickerPageSize;
+
+      container.innerHTML = pageItems.map((p) => {
         const stockCount = p.stock_count !== undefined ? Number(p.stock_count) : (p.stock !== undefined ? Number(p.stock) : 10);
         const isOutOfStock = stockCount <= 0;
 
@@ -912,10 +989,25 @@ function AdminOrders_payLabel(o) {
           </div>
         `;
       }).join('');
+
+      if (paginationEl) {
+        if (totalPages > 1) {
+          paginationEl.innerHTML = `
+            <span>Showing ${startIdx + 1}-${Math.min(startIdx + this.pickerPageSize, totalItems)} of ${totalItems}</span>
+            <div class="flex items-center gap-1.5">
+              <button type="button" ${this.pickerPage <= 1 ? 'disabled' : ''} onclick="AdminOrders.setPickerPage(${this.pickerPage - 1})" class="px-2 py-0.5 rounded border border-slate-700 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition">Prev</button>
+              <span class="font-mono text-[10px]">${this.pickerPage}/${totalPages}</span>
+              <button type="button" ${this.pickerPage >= totalPages ? 'disabled' : ''} onclick="AdminOrders.setPickerPage(${this.pickerPage + 1})" class="px-2 py-0.5 rounded border border-slate-700 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition">Next</button>
+            </div>`;
+        } else {
+          paginationEl.innerHTML = `<span>${totalItems} product${totalItems === 1 ? '' : 's'}</span>`;
+        }
+      }
     },
 
     addItemToCart(prodId) {
-      const p = this.catalogProducts.find((x) => x.id === prodId || x.slug === prodId);
+      const p = (this.pickerItems || []).find((x) => x.id === prodId || x.slug === prodId)
+        || this.catalogProducts.find((x) => x.id === prodId || x.slug === prodId);
       if (!p) return;
 
       const existing = this.orderCart.find((x) => x.product_id === p.id || x.product_id === p.slug);
