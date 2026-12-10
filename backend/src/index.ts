@@ -11,16 +11,27 @@ import * as express from 'express';
 import { onRequest } from 'firebase-functions/v2/https';
 
 const server = express();
+server.set('trust proxy', 1);
+server.disable('x-powered-by');
 let isInitialized = false;
 
 server.use(express.json({ limit: '10mb' }));
 server.use(express.urlencoded({ limit: '10mb', extended: true }));
 
-// Normalize path if direct Cloud Functions URL is used without /api prefix
+const SSR_PATH_PREFIXES = ['/product/', '/ar/product/', '/category/', '/ar/category/', '/shop', '/ar/shop', '/ar'];
 server.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+  const isSsrRoute =
+    req.url === '/' ||
+    req.url.startsWith('/?') ||
+    SSR_PATH_PREFIXES.some((p) => req.url === p || req.url.startsWith(p + '/') || req.url.startsWith(p + '?') || (p.endsWith('/') && req.url.startsWith(p)));
+
   if (req.url.startsWith('/api/api/')) {
     req.url = req.url.replace('/api/api/', '/api/');
-  } else if (!req.url.startsWith('/api') && !req.url.startsWith('/favicon.ico')) {
+  } else if (!isSsrRoute && !req.url.startsWith('/api') && !req.url.startsWith('/favicon.ico')) {
     req.url = '/api' + req.url;
   }
   next();
