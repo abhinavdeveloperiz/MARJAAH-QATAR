@@ -16,7 +16,7 @@
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&family=Outfit:wght@500;600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&family=Outfit:wght@500;600;700;800;900&family=Urbanist:wght@600;700;800;900&family=Syne:wght@700;800&family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap" rel="stylesheet" />
 
   <!-- Phosphor Icons -->
   <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css" />
@@ -43,7 +43,8 @@
           },
           fontFamily: {
             sans: ['Inter', 'Cairo', 'system-ui', 'sans-serif'],
-            display: ['Outfit', 'Space Grotesk', 'Cairo', 'sans-serif'],
+            display: ['Urbanist', 'Outfit', 'Space Grotesk', 'Cairo', 'sans-serif'],
+            syne: ['Syne', 'Urbanist', 'sans-serif'],
             arabic: ['Cairo', 'sans-serif'],
           }
         }
@@ -100,8 +101,20 @@
 
   <!-- TOP APP / SEARCH BAR (Sticky Header) -->
   <header class="sticky top-0 z-40 backdrop-blur-xl border-b transition-colors"
-          style="background-color:rgba(7, 11, 20, 0.88); border-color:var(--border-color);">
-    <div class="max-w-6xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3.5">
+          style="background-color:var(--bg-surface); border-color:var(--border-color);">
+    <div class="max-w-6xl mx-auto px-3 sm:px-6 pt-2.5 pb-3 space-y-2.5">
+      <!-- Brand & Nav Row -->
+      <div class="flex items-center justify-between gap-4">
+        <a href="/" class="flex items-center" aria-label="M.SHOP Home">
+          <img src="/assets/images/branding/logo.png" alt="M.SHOP" class="h-7 w-auto" />
+        </a>
+        <nav class="hidden sm:flex items-center gap-5 text-xs font-bold uppercase tracking-wider" style="color:var(--text-secondary)">
+          <a href="/" class="hover:text-primary transition-colors">Home</a>
+          <a href="/shop/" class="hover:text-primary transition-colors">Shop</a>
+          <a href="/shop/?isOffer=true" class="hover:text-primary transition-colors">Offers</a>
+          <a href="/cart/" class="hover:text-primary transition-colors flex items-center gap-1"><i class="ph-bold ph-shopping-bag"></i> Cart</a>
+        </nav>
+      </div>
       <div class="flex items-center gap-2 sm:gap-3">
         <!-- Back Button -->
         <button id="search-back-btn" aria-label="Go back"
@@ -116,9 +129,8 @@
             <i class="ph-bold ph-magnifying-glass text-lg"></i>
           </div>
 
-          <input type="search"
+          <input type="text"
                  id="page-search-input"
-                 autofocus
                  autocomplete="off"
                  autocorrect="off"
                  spellcheck="false"
@@ -329,13 +341,43 @@
 
       <!-- SKELETON LOADING STATE -->
       <div id="search-skeleton-state" class="hidden space-y-4">
-        <div class="h-4 w-32 rounded bg-slate-800 shimmer-mask"></div>
+        <div class="h-4 w-36 rounded-md shimmer-mask" style="background:var(--bg-surface-2)"></div>
         <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
-          <div class="h-64 rounded-2xl bg-slate-800/60 shimmer-mask border border-slate-700/50"></div>
-          <div class="h-64 rounded-2xl bg-slate-800/60 shimmer-mask border border-slate-700/50"></div>
-          <div class="h-64 rounded-2xl bg-slate-800/60 shimmer-mask border border-slate-700/50"></div>
-          <div class="h-64 rounded-2xl bg-slate-800/60 shimmer-mask border border-slate-700/50"></div>
-          <div class="h-64 rounded-2xl bg-slate-800/60 shimmer-mask border border-slate-700/50 hidden lg:block"></div>
+          <div class="rounded-2xl overflow-hidden border p-3 space-y-3" style="background:var(--bg-surface);border-color:var(--border-color)">
+            <div class="aspect-square rounded-xl shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-3 w-1/2 rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-4 w-full rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-4 w-2/3 rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-8 w-full rounded-xl shimmer-mask" style="background:var(--bg-surface-2)"></div>
+          </div>
+          <div class="rounded-2xl overflow-hidden border p-3 space-y-3" style="background:var(--bg-surface);border-color:var(--border-color)">
+            <div class="aspect-square rounded-xl shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-3 w-1/2 rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-4 w-full rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-4 w-2/3 rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-8 w-full rounded-xl shimmer-mask" style="background:var(--bg-surface-2)"></div>
+          </div>
+          <div class="rounded-2xl overflow-hidden border p-3 space-y-3" style="background:var(--bg-surface);border-color:var(--border-color)">
+            <div class="aspect-square rounded-xl shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-3 w-1/2 rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-4 w-full rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-4 w-2/3 rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-8 w-full rounded-xl shimmer-mask" style="background:var(--bg-surface-2)"></div>
+          </div>
+          <div class="rounded-2xl overflow-hidden border p-3 space-y-3" style="background:var(--bg-surface);border-color:var(--border-color)">
+            <div class="aspect-square rounded-xl shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-3 w-1/2 rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-4 w-full rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-4 w-2/3 rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-8 w-full rounded-xl shimmer-mask" style="background:var(--bg-surface-2)"></div>
+          </div>
+          <div class="rounded-2xl overflow-hidden border p-3 space-y-3 hidden lg:block" style="background:var(--bg-surface);border-color:var(--border-color)">
+            <div class="aspect-square rounded-xl shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-3 w-1/2 rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-4 w-full rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-4 w-2/3 rounded shimmer-mask" style="background:var(--bg-surface-2)"></div>
+            <div class="h-8 w-full rounded-xl shimmer-mask" style="background:var(--bg-surface-2)"></div>
+          </div>
         </div>
       </div>
 
@@ -649,6 +691,14 @@
         } catch (_) {}
       }
 
+      // Show suggestions only when user clicks/taps the input (not on initial ?q= load)
+      if (searchInput) {
+        searchInput.addEventListener('pointerdown', () => {
+          renderRecentSearches();
+          if (suggestionsSection) suggestionsSection.classList.remove('hidden');
+        });
+      }
+
       function resetSearchResults() {
         if (categoriesSection) categoriesSection.classList.add('hidden');
         if (subcategoriesSection) subcategoriesSection.classList.add('hidden');
@@ -675,6 +725,14 @@
 
         if (abortController) abortController.abort();
         abortController = new AbortController();
+
+        // Hide suggestions & bulky category walls so products appear immediately at the top
+        if (recentSection) recentSection.classList.add('hidden');
+        if (suggestionsSection) suggestionsSection.classList.add('hidden');
+        if (categoriesSection) categoriesSection.classList.add('hidden');
+        if (subcategoriesSection) subcategoriesSection.classList.add('hidden');
+        if (recentSection) recentSection.classList.add('hidden');
+        if (suggestionsSection) suggestionsSection.classList.add('hidden');
 
         // Show spinner & skeletons
         if (searchSpinner) searchSpinner.classList.remove('hidden');
@@ -900,26 +958,26 @@
               <div>
                 <!-- Brand & Stock Row -->
                 <div class="flex items-center justify-between text-[11px] mb-1">
-                  <span class="font-bold text-slate-400 uppercase tracking-wider truncate">${escapeHtml(brand)}</span>
+                  <span class="font-bold uppercase tracking-wider truncate" style="color:var(--text-secondary)">${escapeHtml(brand)}</span>
                   ${inStock
-                    ? `<span class="text-emerald-400 font-medium">${isArabic ? 'متوفر' : 'In Stock'}</span>`
-                    : `<span class="text-rose-400 font-medium">${isArabic ? 'غير متوفر' : 'Out of Stock'}</span>`
+                    ? `<span class="text-emerald-600 dark:text-emerald-400 font-semibold">${isArabic ? 'متوفر' : 'In Stock'}</span>`
+                    : `<span class="text-rose-600 dark:text-rose-400 font-semibold">${isArabic ? 'غير متوفر' : 'Out of Stock'}</span>`
                   }
                 </div>
 
                 <!-- Title -->
-                <a href="${productUrl}" class="block font-semibold text-xs sm:text-sm text-slate-100 hover:text-indigo-400 transition-colors line-clamp-2 leading-snug">
+                <a href="${productUrl}" class="block font-semibold text-xs sm:text-sm hover:text-primary transition-colors line-clamp-2 leading-snug" style="color:var(--text-primary)">
                   ${escapeHtml(title)}
                 </a>
               </div>
 
               <!-- Price & Rating Row -->
-              <div class="pt-2 border-t border-slate-800/80">
+              <div class="pt-2 border-t" style="border-color:var(--border-color)">
                 <div class="flex items-baseline gap-1.5 mb-1.5">
-                  <span class="text-sm sm:text-base font-extrabold text-indigo-400">${price.toFixed(0)}</span>
-                  <span class="text-[11px] font-bold text-slate-400">${isArabic ? 'ر.ق' : 'QAR'}</span>
+                  <span class="text-sm sm:text-base font-extrabold" style="color:#4063B2">${price.toFixed(0)}</span>
+                  <span class="text-[11px] font-bold" style="color:var(--text-secondary)">${isArabic ? 'ر.ق' : 'QAR'}</span>
                   ${hasDiscount ? `
-                    <span class="text-xs text-slate-500 line-through ms-1">${originalPrice.toFixed(0)}</span>
+                    <span class="text-xs line-through ms-1" style="color:var(--text-tertiary)">${originalPrice.toFixed(0)}</span>
                   ` : ''}
                 </div>
 
@@ -930,7 +988,7 @@
                         data-price="${price}"
                         data-image="${escapeHtml(image)}"
                         ${!inStock ? 'disabled' : ''}
-                        class="w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer ${inStock ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/25 active:scale-95' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+                        class="w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer ${inStock ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm active:scale-95' : 'bg-slate-200 dark:bg-slate-800 text-slate-500 cursor-not-allowed'}">
                   <i class="ph-bold ph-shopping-bag"></i>
                   <span>${isArabic ? 'أضف للسلة' : 'Add to Cart'}</span>
                 </button>

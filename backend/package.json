@@ -9,7 +9,7 @@
   },
   "license": "UNLICENSED",
   "scripts": {
-    "build": "nest build",
+    "build": "nest build && mkdir -p dist/templates && cp ../frontend/index.html dist/templates/home.html && cp ../frontend/product/index.html dist/templates/product.html && cp ../frontend/shop/index.html dist/templates/shop.html",
     "format": "prettier --write \"src/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",

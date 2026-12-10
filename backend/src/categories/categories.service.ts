@@ -97,7 +97,10 @@ export class CategoriesService implements OnModuleInit {
         }
       }
       if (!products) {
-        const snap = await this.firestore.collection('products').get();
+        const snap = await this.firestore
+          .collection('products')
+          .select('category', 'category_slug', 'category_id', 'status', 'is_active')
+          .get();
         products = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       }
       for (const p of products) {

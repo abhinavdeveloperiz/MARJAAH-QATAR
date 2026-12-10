@@ -664,6 +664,16 @@ export class ProductsService implements OnModuleInit {
       }
     }
 
+    // Always place out-of-stock products at the bottom of pagination
+    const inStockProducts: any[] = [];
+    const outOfStockProducts: any[] = [];
+    for (const p of products) {
+      const isOut = p.in_stock === false || (p.stock_count !== undefined && Number(p.stock_count) <= 0);
+      if (isOut) outOfStockProducts.push(p);
+      else inStockProducts.push(p);
+    }
+    products = [...inStockProducts, ...outOfStockProducts];
+
     if (startIndex < 0) startIndex = 0;
     const paginatedItems = products.slice(startIndex, startIndex + limit);
     const nextOffset = startIndex + paginatedItems.length;
@@ -1287,7 +1297,10 @@ export class ProductsService implements OnModuleInit {
       },
       categories: matchedCategories,
       subcategories: matchedSubcategories,
-      products: matchingProducts.slice(0, limit),
+      products: [
+        ...matchingProducts.filter(p => !(p.in_stock === false || (p.stock_count !== undefined && Number(p.stock_count) <= 0))),
+        ...matchingProducts.filter(p => p.in_stock === false || (p.stock_count !== undefined && Number(p.stock_count) <= 0)),
+      ].slice(0, limit),
       totalProducts: matchingProducts.length,
     };
   }

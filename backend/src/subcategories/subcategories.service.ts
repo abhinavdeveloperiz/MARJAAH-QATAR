@@ -170,7 +170,7 @@ export class SubcategoriesService implements OnModuleInit {
     }
 
     // Attach latest product counts dynamically
-    const counts = this.getProductCounts();
+    const counts = await this.getProductCounts();
     let results = allSubs.map(s => {
       const c = counts[s.id] !== undefined ? counts[s.id] : (counts[s.slug] !== undefined ? counts[s.slug] : 0);
       return { ...s, product_count: c };
@@ -204,7 +204,7 @@ export class SubcategoriesService implements OnModuleInit {
         s => s.id === slugOrId || s.slug === slugOrId
       );
       if (found) {
-        const counts = this.getProductCounts();
+        const counts = await this.getProductCounts();
         const c = counts[found.id] !== undefined ? counts[found.id] : (counts[found.slug] !== undefined ? counts[found.slug] : 0);
         return { ...found, product_count: c };
       }
@@ -214,7 +214,7 @@ export class SubcategoriesService implements OnModuleInit {
     const doc = await this.firestore.doc('subcategories', slugOrId).get();
     if (doc.exists) {
       const data = { id: doc.id, ...doc.data() as any };
-      const counts = this.getProductCounts();
+      const counts = await this.getProductCounts();
       data.product_count = counts[data.id] !== undefined ? counts[data.id] : (counts[data.slug] !== undefined ? counts[data.slug] : 0);
       return data;
     }
@@ -231,7 +231,7 @@ export class SubcategoriesService implements OnModuleInit {
 
     const d = snap.docs[0];
     const data = { id: d.id, ...d.data() as any };
-    const counts = this.getProductCounts();
+    const counts = await this.getProductCounts();
     data.product_count = counts[data.id] !== undefined ? counts[data.id] : (counts[data.slug] !== undefined ? counts[data.slug] : 0);
     return data;
   }

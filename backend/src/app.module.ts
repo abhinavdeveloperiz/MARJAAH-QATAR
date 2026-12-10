@@ -9,6 +9,7 @@ import { CategoriesModule } from './categories/categories.module';
 import { SubcategoriesModule } from './subcategories/subcategories.module';
 import { BrandsModule } from './brands/brands.module';
 import { ProductsModule } from './products/products.module';
+import { SsrModule } from './ssr/ssr.module';
 import { BannersModule } from './banners/banners.module';
 import { CartModule } from './cart/cart.module';
 import { OrdersModule } from './orders/orders.module';
@@ -42,6 +43,7 @@ import { AnalyticsModule } from './analytics/analytics.module';
     SubcategoriesModule,
     BrandsModule,
     ProductsModule,
+    SsrModule,
     BannersModule,
     CartModule,
     OrdersModule,
