@@ -146,6 +146,7 @@ export class SsrController {
         `<h1 class="text-xl font-bold">${escapeHtml(name)}</h1><p>${price} QAR</p><p>${escapeHtml(desc)}</p>`,
       );
 
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
     res.status(200).type('text/html').send(html);
   }
 
@@ -214,6 +215,7 @@ export class SsrController {
       .replace(/<link rel="alternate"[^>]*hreflang="ar"[^>]*>/, `<link rel="alternate" hreflang="ar" href="${escapeHtml(arUrl)}" />`)
       .replace('</body>', `${ssrBlock}\n</body>`);
 
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
     res.status(200).type('text/html').send(html);
   }
 
@@ -243,6 +245,7 @@ export class SsrController {
     const ssrBlock = `<noscript><div class="ssr-home-products">${this.renderProductLinksHtml(allItems, isAr)}</div></noscript>`;
     html = html.replace('</body>', `${ssrBlock}\n</body>`);
 
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
     res.status(200).type('text/html').send(html);
   }
 }
