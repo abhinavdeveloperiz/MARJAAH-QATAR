@@ -62,7 +62,7 @@ export class ProductsService implements OnModuleInit {
   private cacheExpiresAt = 0;
   private loadedVersion = '';
   private lastVersionCheck = 0;
-  private readonly VERSION_CHECK_MS = 5000;
+  private readonly VERSION_CHECK_MS = 300000;
   private isRefreshing = false;
   private pendingFetchPromise: Promise<any[]> | null = null;
   private readonly CACHE_TTL_MS = 60 * 60 * 1000;
@@ -85,7 +85,7 @@ export class ProductsService implements OnModuleInit {
       return this.productSalesMap;
     }
     try {
-      const ordersSnap = await this.firestore.collection('orders').get();
+      const ordersSnap = await this.firestore.collection('orders').select('items', 'status').get();
       const map = new Map<string, number>();
       for (const doc of ordersSnap.docs) {
         const order = doc.data();
@@ -99,7 +99,7 @@ export class ProductsService implements OnModuleInit {
         }
       }
       this.productSalesMap = map;
-      this.productSalesExpiresAt = Date.now() + 5 * 60 * 1000;
+      this.productSalesExpiresAt = Date.now() + 60 * 60 * 1000;
       return map;
     } catch (e: any) {
       this.logger.warn(`Could not compute sales map: ${e.message}`);
@@ -123,8 +123,7 @@ export class ProductsService implements OnModuleInit {
       this.logger.warn(`Could not read local disk cache: ${e.message}`);
     }
 
-    // 2. Pre-fetch fresh data from Firestore in background
-    this.refreshCacheInBackground().catch(() => {});
+    // Lazy-load from Firestore only when a request actually needs the full catalog
   }
 
   /** Publishes a new catalog version so every other instance refreshes its cache. */
@@ -287,11 +286,8 @@ export class ProductsService implements OnModuleInit {
     const isSimpleColdQuery =
       !this.cachedProducts &&
       page === 1 &&
-      limit <= 30 &&
+      limit <= 50 &&
       !query.search &&
-      !query.category &&
-      !query.subcategory &&
-      !query.brand &&
       !query.minPrice &&
       !query.maxPrice &&
       !query.compatibility &&
@@ -305,15 +301,16 @@ export class ProductsService implements OnModuleInit {
       !query.is_liked;
 
     if (isSimpleColdQuery) {
-      // Ensure full cache warms in background without blocking this request
-      this.refreshCacheInBackground().catch(() => {});
       try {
         const wantFeat = String(query.isFeatured ?? query.is_featured ?? query.featured).toLowerCase() === 'true';
         const wantBest = String(query.isBestSeller ?? query.is_best_seller ?? query.bestseller).toLowerCase() === 'true';
         const wantNew = String(query.isNew ?? query.is_new).toLowerCase() === 'true';
         const col = this.firestore.collection('products');
         let coldRef: FirebaseFirestore.Query = col;
-        if (wantFeat) coldRef = col.where('is_featured', '==', true);
+        if (query.category) coldRef = col.where('category_slug', '==', String(query.category).toLowerCase().trim());
+        else if (query.subcategory) coldRef = col.where('subcategory_slug', '==', String(query.subcategory).toLowerCase().trim());
+        else if (query.brand) coldRef = col.where('brand', '==', String(query.brand).trim());
+        else if (wantFeat) coldRef = col.where('is_featured', '==', true);
         else if (wantBest) coldRef = col.where('is_best_seller', '==', true);
         else if (wantNew) coldRef = col.where('is_new', '==', true);
 
